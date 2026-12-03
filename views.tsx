@@ -188,7 +188,8 @@ export function CustomerPage({
                 <div className="meta">
                   <span dir="auto">{tc.area || t('Area not set', 'المنطقة مش محددة')}</span>
                   <span>
-                    {S.completedJobs(tc.id)} {t('jobs done', 'شغلانة خلصت')}
+                    {S.completedJobs(tc.id)}{' '}
+                    {S.completedJobs(tc.id) === 1 ? t('job done', 'شغلانة خلصت') : t('jobs done', 'شغلانة خلصت')}
                   </span>
                 </div>
               </button>
@@ -1650,7 +1651,8 @@ export function TechProfilePage({
             </span>
           </span>
           <span className="chip sm">
-            {S.completedJobs(tech.id)} {t('jobs done', 'شغلانة خلصت')}
+            {S.completedJobs(tech.id)}{' '}
+            {S.completedJobs(tech.id) === 1 ? t('job done', 'شغلانة خلصت') : t('jobs done', 'شغلانة خلصت')}
           </span>
         </div>
         {cats.length > 0 && (
@@ -1785,7 +1787,7 @@ function TechSearch({ user, navigate }: { user: S.User; navigate: (p: string) =>
 
       <div className="section">
         <h2 className="h2">
-          {rows.length} {t('technicians', 'فني')}
+          {rows.length} {rows.length === 1 ? t('technician', 'فني') : t('technicians', 'فنيين')}
         </h2>
         {rows.length === 0 ? (
           <Empty title={t('No match', 'مفيش نتايج')} text={t('Loosen a filter and try again.', 'خفف الفلتر وجرب تاني.')} />
