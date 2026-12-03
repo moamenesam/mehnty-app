@@ -1,7 +1,16 @@
 import { useEffect, useState, FormEvent } from 'react';
 import * as S from './store';
 import { t, getLang, setLang, initLang } from './i18n';
-import { useDB, useLang, CustomerPage, TechnicianPage, AdminPage, AccountPage } from './views';
+import {
+  useDB,
+  useLang,
+  CustomerPage,
+  TechnicianPage,
+  AdminPage,
+  AccountPage,
+  TechProfilePage,
+  NotificationsPage,
+} from './views';
 
 const BASE = ((import.meta as any).env?.BASE_URL || '/').replace(/\/$/, '');
 
@@ -216,7 +225,8 @@ export default function App() {
   const home = '/' + user.role;
   let section = sub[0] || user.role;
 
-  if (user.role !== 'admin' && section !== user.role && section !== 'account') {
+  const openSections = ['account', 'tech', 'notifications', user.role];
+  if (openSections.indexOf(section) < 0) {
     section = user.role;
     sub.length = 0;
     sub.push(user.role);
@@ -224,7 +234,11 @@ export default function App() {
   if (user.role === 'admin' && section === 'admin' && sub.length === 0) sub.push('admin');
 
   let view = null;
-  if (section === 'account') {
+  if (section === 'tech' && sub[1]) {
+    view = <TechProfilePage id={sub[1]} user={user} navigate={navigate} />;
+  } else if (section === 'notifications') {
+    view = <NotificationsPage user={user} navigate={navigate} />;
+  } else if (section === 'account') {
     view = <AccountPage user={user} navigate={navigate} />;
   } else if (section === 'customer' && user.role === 'customer') {
     view = <CustomerPage user={user} sub={sub.slice(1)} navigate={navigate} />;
@@ -268,6 +282,18 @@ export default function App() {
             <span>{roleLabel}</span>
           </span>
           <span className="chip-lab">{t('Account', 'حسابي')}</span>
+        </button>
+        <button
+          type="button"
+          className={'iconbtn' + (section === 'notifications' ? ' on' : '')}
+          onClick={() => navigate('/notifications')}
+          aria-label={t('Notifications', 'التنبيهات')}
+          title={t('Notifications', 'التنبيهات')}
+        >
+          {t('Alerts', 'تنبيهات')}
+          {S.notifications(user.id).filter((x) => x.action).length > 0
+            ? ' (' + S.notifications(user.id).filter((x) => x.action).length + ')'
+            : ''}
         </button>
         <LangButton />
         <button className="iconbtn" onClick={() => { S.signOut(); navigate('/'); }}>
