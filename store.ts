@@ -1,7 +1,7 @@
 /* Mehnty app - client-side data store (localStorage) */
 
 export type Role = 'customer' | 'technician' | 'admin';
-export type Status = 'open' | 'accepted' | 'in_progress' | 'done' | 'cancelled';
+export type Status = 'open' | 'quoted' | 'approved' | 'in_progress' | 'done' | 'rated' | 'cancelled';
 
 export interface User {
   id: string;
@@ -14,10 +14,27 @@ export interface User {
   createdAt: string;
 }
 
+export interface Rating {
+  stars: number;
+  comment?: string;
+  at: string;
+  by: string;
+}
+
+export interface Msg {
+  id: string;
+  by: string;
+  name: string;
+  text: string;
+  at: string;
+}
+
 export interface ReqEvent {
   status: Status;
   at: string;
   by: string;
+  kind?: 'status' | 'note';
+  text?: string;
 }
 
 export interface Req {
@@ -34,6 +51,13 @@ export interface Req {
   updatedAt: string;
   events: ReqEvent[];
   photos?: string[];
+  beforePhotos?: string[];
+  afterPhotos?: string[];
+  price?: number;
+  priceNote?: string;
+  customerRating?: Rating;
+  techRating?: Rating;
+  msgs?: Msg[];
   geo?: { lat: number; lng: number; acc?: number };
 }
 
@@ -234,21 +258,123 @@ function patch(id: string, fn: (r: Req) => Req): boolean {
   return true;
 }
 
-export function acceptRequest(id: string): { ok: boolean; error?: string } {
+/* Technician takes the job by quoting a price. */
+export function quoteRequest(id: string, price: number, note?: string): { ok: boolean; error?: string } {
   const me = currentUser();
   if (!me || me.role !== 'technician') return { ok: false, error: 'auth' };
   const r = requestById(id);
   if (!r) return { ok: false, error: 'missing' };
   if (r.status !== 'open') return { ok: false, error: 'taken' };
+  const amount = Math.round(Number(price));
+  if (!isFinite(amount) || amount <= 0) return { ok: false, error: 'price' };
+  if (amount > 100000) return { ok: false, error: 'price' };
+  const now = new Date().toISOString();
+  const cleanNote = (note || '').trim().slice(0, 200);
+  patch(id, (x) => ({
+    ...x,
+    status: 'quoted',
+    technicianId: me.id,
+    price: amount,
+    priceNote: cleanNote || undefined,
+    updatedAt: now,
+    events: [...x.events, { status: 'quoted', at: now, by: me.name, kind: 'status', text: 'quote' }],
+  }));
+  return { ok: true };
+}
+
+/* Customer accepts the quoted price - only now can the job start. */
+export function approveQuote(id: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  if (r.customerId !== me.id) return { ok: false, error: 'auth' };
+  if (r.status !== 'quoted') return { ok: false, error: 'state' };
   const now = new Date().toISOString();
   patch(id, (x) => ({
     ...x,
-    status: 'accepted',
-    technicianId: me.id,
+    status: 'approved',
     updatedAt: now,
-    events: [...x.events, { status: 'accepted', at: now, by: me.name }],
+    events: [...x.events, { status: 'approved', at: now, by: me.name, kind: 'status', text: 'quote_approved' }],
   }));
   return { ok: true };
+}
+
+/* Customer turns the price down - the request goes back to open for others. */
+export function declineQuote(id: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  if (r.customerId !== me.id) return { ok: false, error: 'auth' };
+  if (r.status !== 'quoted') return { ok: false, error: 'state' };
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    status: 'open',
+    technicianId: null,
+    price: undefined,
+    priceNote: undefined,
+    updatedAt: now,
+    events: [...x.events, { status: 'open', at: now, by: me.name, kind: 'status', text: 'quote_declined' }],
+  }));
+  return { ok: true };
+}
+
+/* Customer rates the technician after the job is done. */
+export function rateTechnician(id: string, stars: number, comment?: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  if (r.customerId !== me.id) return { ok: false, error: 'auth' };
+  if (r.status !== 'done' && r.status !== 'rated') return { ok: false, error: 'state' };
+  if (r.customerRating) return { ok: false, error: 'already' };
+  const s = Math.round(Number(stars));
+  if (!(s >= 1 && s <= 5)) return { ok: false, error: 'stars' };
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    status: 'rated',
+    customerRating: { stars: s, comment: (comment || '').trim().slice(0, 300) || undefined, at: now, by: me.name },
+    updatedAt: now,
+    events: [...x.events, { status: 'rated', at: now, by: me.name, kind: 'note', text: 'rated_technician' }],
+  }));
+  return { ok: true };
+}
+
+/* Technician rates the customer after the job is done. */
+export function rateCustomer(id: string, stars: number, comment?: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  const isOwnerTech = me.role === 'technician' && r.technicianId === me.id;
+  if (!isOwnerTech) return { ok: false, error: 'auth' };
+  if (r.status !== 'done' && r.status !== 'rated') return { ok: false, error: 'state' };
+  if (r.techRating) return { ok: false, error: 'already' };
+  const s = Math.round(Number(stars));
+  if (!(s >= 1 && s <= 5)) return { ok: false, error: 'stars' };
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    techRating: { stars: s, comment: (comment || '').trim().slice(0, 300) || undefined, at: now, by: me.name },
+    updatedAt: now,
+    events: [...x.events, { status: x.status, at: now, by: me.name, kind: 'note', text: 'rated_customer' }],
+  }));
+  return { ok: true };
+}
+
+/* Average rating for a person, computed from stored ratings only. */
+export function ratingOf(userId: string): { avg: number; count: number } {
+  const stars: number[] = [];
+  for (const r of db.requests) {
+    if (r.technicianId === userId && r.customerRating) stars.push(r.customerRating.stars);
+    if (r.customerId === userId && r.techRating) stars.push(r.techRating.stars);
+  }
+  if (!stars.length) return { avg: 0, count: 0 };
+  const sum = stars.reduce((a, b) => a + b, 0);
+  return { avg: Math.round((sum / stars.length) * 10) / 10, count: stars.length };
 }
 
 export function updateStatus(id: string, status: Status): { ok: boolean; error?: string } {
@@ -258,6 +384,13 @@ export function updateStatus(id: string, status: Status): { ok: boolean; error?:
   if (!r) return { ok: false, error: 'missing' };
   const isOwnerTech = me.role === 'technician' && r.technicianId === me.id;
   if (!isOwnerTech && me.role !== 'admin') return { ok: false, error: 'auth' };
+  if (me.role !== 'admin') {
+    const from = r.status;
+    const okMove =
+      (status === 'in_progress' && from === 'approved') ||
+      (status === 'done' && from === 'in_progress');
+    if (!okMove) return { ok: false, error: 'state' };
+  }
   const now = new Date().toISOString();
   patch(id, (x) => ({
     ...x,
@@ -275,7 +408,7 @@ export function cancelRequest(id: string): { ok: boolean; error?: string } {
   if (!r) return { ok: false, error: 'missing' };
   const allowed = me.role === 'admin' || r.customerId === me.id;
   if (!allowed) return { ok: false, error: 'auth' };
-  if (r.status === 'done' || r.status === 'cancelled') return { ok: false, error: 'closed' };
+  if (r.status === 'done' || r.status === 'rated' || r.status === 'cancelled') return { ok: false, error: 'closed' };
   return updateStatus(id, 'cancelled');
 }
 
@@ -286,6 +419,73 @@ export function setRequestPhotos(id: string, photos: string[]): { ok: boolean; e
   if (!r) return { ok: false, error: 'missing' };
   if (r.customerId !== me.id && me.role !== 'admin') return { ok: false, error: 'auth' };
   patch(id, (x) => ({ ...x, photos }));
+  return { ok: true };
+}
+
+export function addJobPhoto(
+  id: string,
+  kind: 'before' | 'after',
+  photoIds: string[]
+): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  const isOwnerTech = me.role === 'technician' && r.technicianId === me.id;
+  if (!isOwnerTech && me.role !== 'admin') return { ok: false, error: 'auth' };
+  if (!photoIds.length) return { ok: false, error: 'empty' };
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    beforePhotos: kind === 'before' ? [...(x.beforePhotos || []), ...photoIds] : x.beforePhotos,
+    afterPhotos: kind === 'after' ? [...(x.afterPhotos || []), ...photoIds] : x.afterPhotos,
+    updatedAt: now,
+    events: [
+      ...x.events,
+      { status: x.status, at: now, by: me.name, kind: 'note', text: kind === 'before' ? 'before_photo' : 'after_photo' },
+    ],
+  }));
+  return { ok: true };
+}
+
+export function noteJob(id: string, text: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  const isOwnerTech = me.role === 'technician' && r.technicianId === me.id;
+  if (!isOwnerTech && me.role !== 'admin') return { ok: false, error: 'auth' };
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    updatedAt: now,
+    events: [...x.events, { status: x.status, at: now, by: me.name, kind: 'note', text }],
+  }));
+  return { ok: true };
+}
+
+/* Chat between the customer and the technician on a request. */
+export function sendMessage(id: string, text: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  const isOwner = r.customerId === me.id;
+  const isOwnerTech = me.role === 'technician' && r.technicianId === me.id;
+  if (!isOwner && !isOwnerTech) return { ok: false, error: 'auth' };
+  if (!r.technicianId) return { ok: false, error: 'notech' };
+  const body = text.trim().slice(0, 1000);
+  if (!body) return { ok: false, error: 'empty' };
+  const now = new Date().toISOString();
+  const first = !(r.msgs && r.msgs.length);
+  patch(id, (x) => ({
+    ...x,
+    msgs: [...(x.msgs || []), { id: uid('m'), by: me.id, name: me.name, text: body, at: now }],
+    updatedAt: now,
+    events: first
+      ? [...x.events, { status: x.status, at: now, by: me.name, kind: 'note', text: 'chat_started' }]
+      : x.events,
+  }));
   return { ok: true };
 }
 
