@@ -1,7 +1,7 @@
 import { useEffect, useState, FormEvent } from 'react';
 import * as S from './store';
 import { t, getLang, setLang, initLang } from './i18n';
-import { useDB, useLang, CustomerPage, TechnicianPage, AdminPage } from './views';
+import { useDB, useLang, CustomerPage, TechnicianPage, AdminPage, AccountPage } from './views';
 
 const BASE = ((import.meta as any).env?.BASE_URL || '/').replace(/\/$/, '');
 
@@ -216,7 +216,7 @@ export default function App() {
   const home = '/' + user.role;
   let section = sub[0] || user.role;
 
-  if (user.role !== 'admin' && section !== user.role) {
+  if (user.role !== 'admin' && section !== user.role && section !== 'account') {
     section = user.role;
     sub.length = 0;
     sub.push(user.role);
@@ -224,7 +224,9 @@ export default function App() {
   if (user.role === 'admin' && section === 'admin' && sub.length === 0) sub.push('admin');
 
   let view = null;
-  if (section === 'customer' && user.role === 'customer') {
+  if (section === 'account') {
+    view = <AccountPage user={user} navigate={navigate} />;
+  } else if (section === 'customer' && user.role === 'customer') {
     view = <CustomerPage user={user} sub={sub.slice(1)} navigate={navigate} />;
   } else if (section === 'technician' && user.role === 'technician') {
     view = <TechnicianPage user={user} sub={sub.slice(1)} navigate={navigate} />;
@@ -254,13 +256,18 @@ export default function App() {
           </span>
         </a>
         <span className="spacer" />
-        <div className="userchip">
+        <button
+          type="button"
+          className={'userchip' + (section === 'account' ? ' on' : '')}
+          onClick={() => navigate('/account')}
+          title={t('My account', 'حسابي')}
+        >
           <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
           <span className="who-txt">
             <b>{user.name}</b>
             <span>{roleLabel}</span>
           </span>
-        </div>
+        </button>
         <LangButton />
         <button className="iconbtn" onClick={() => { S.signOut(); navigate('/'); }}>
           {t('Log out', 'خروج')}
