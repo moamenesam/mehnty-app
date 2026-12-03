@@ -638,4 +638,177 @@ export function AdminPage({
       </p>
     </div>
   );
-          }
+}
+
+/* ---------- account ---------- */
+
+export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: string) => void }) {
+  useDB();
+  const lang = useLang();
+
+  const [name, setName] = useState(user.name);
+  const [phone, setPhone] = useState(user.phone);
+  const [area, setArea] = useState(user.area || '');
+  const [pmsg, setPmsg] = useState('');
+  const [perr, setPerr] = useState('');
+
+  const [cur, setCur] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [wmsg, setWmsg] = useState('');
+  const [werr, setWerr] = useState('');
+
+  const areaLabel = user.role === 'technician' ? t('Service area', 'منطقة الخدمة') : t('Address', 'العنوان');
+
+  const ACCOUNT_ERR: Record<string, { en: string; ar: string }> = {
+    name: { en: 'Enter your name.', ar: 'اكتب اسمك.' },
+    phone: { en: 'Enter a valid Egyptian mobile number.', ar: 'اكتب رقم موبايل مصري صحيح.' },
+    exists: { en: 'This number already has an account.', ar: 'الرقم ده عنده حساب بالفعل.' },
+    wrongpass: { en: 'Current password is wrong.', ar: 'كلمة السر الحالية غلط.' },
+    password: { en: 'New password needs at least 6 characters.', ar: 'كلمة السر الجديدة لازم 6 حروف على الأقل.' },
+    samepass: { en: 'Pick a password different from the current one.', ar: 'اختار كلمة سر مختلفة عن الحالية.' },
+    match: { en: 'The two passwords do not match.', ar: 'كلمتين السر مش زي بعض.' },
+  };
+  const msgFor = (key: string) => {
+    const x = ACCOUNT_ERR[key];
+    if (!x) return '';
+    return getLang() === 'ar' ? x.ar : x.en;
+  };
+
+  function saveProfile(e: FormEvent) {
+    e.preventDefault();
+    setPmsg('');
+    setPerr('');
+    const res = S.updateProfile({ name, phone, area });
+    if (!res.ok) {
+      setPerr(res.error || 'name');
+      return;
+    }
+    setName(name.trim());
+    setPhone(S.normalizePhone(phone));
+    setArea(area.trim());
+    setPmsg(t('Saved.', 'تم الحفظ.'));
+  }
+
+  function savePassword(e: FormEvent) {
+    e.preventDefault();
+    setWmsg('');
+    setWerr('');
+    if (next !== again) {
+      setWerr('match');
+      return;
+    }
+    const res = S.changePassword(cur, next);
+    if (!res.ok) {
+      setWerr(res.error || 'password');
+      return;
+    }
+    setCur('');
+    setNext('');
+    setAgain('');
+    setWmsg(t('Password changed.', 'تم تغيير كلمة السر.'));
+  }
+
+  return (
+    <div className="wrap">
+      <button className="iconbtn" onClick={() => navigate('/' + user.role)}>
+        {t('Back', 'رجوع')}
+      </button>
+
+      <div className="pagehead" style={{ marginTop: 14 }}>
+        <div className="grow">
+          <h1 className="h1">{t('My account', 'حسابي')}</h1>
+          <p className="muted">{t('Your name, number and password.', 'اسمك ورقمك وكلمة السر.')}</p>
+        </div>
+        <span className="chip sm">{roleLabel(user.role)}</span>
+      </div>
+
+      <div className="card pad">
+        <h2 className="h2" style={{ marginTop: 0 }}>
+          {t('Profile', 'البيانات')}
+        </h2>
+        {pmsg && <div className="alert ok">{pmsg}</div>}
+        {perr && <div className="alert err">{msgFor(perr)}</div>}
+        <form onSubmit={saveProfile} noValidate>
+          <div className="field">
+            <label className="lab" htmlFor="acc-name">
+              {t('Full name', 'الاسم بالكامل')}
+            </label>
+            <input id="acc-name" className="inp" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="field">
+            <label className="lab" htmlFor="acc-phone">
+              {t('Mobile number', 'رقم الموبايل')}
+            </label>
+            <input
+              id="acc-phone"
+              className="inp"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              inputMode="tel"
+              dir="ltr"
+            />
+          </div>
+          {user.role !== 'admin' && (
+            <div className="field">
+              <label className="lab" htmlFor="acc-area">
+                {areaLabel}
+              </label>
+              <input id="acc-area" className="inp" value={area} onChange={(e) => setArea(e.target.value)} dir="auto" />
+            </div>
+          )}
+          <div className="btnrow" style={{ marginTop: 16 }}>
+            <button className="btn" type="submit">
+              {t('Save changes', 'حفظ التعديلات')}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div className="card pad" style={{ marginTop: 14 }}>
+        <h2 className="h2" style={{ marginTop: 0 }}>
+          {t('Password', 'كلمة السر')}
+        </h2>
+        {wmsg && <div className="alert ok">{wmsg}</div>}
+        {werr && <div className="alert err">{msgFor(werr)}</div>}
+        <form onSubmit={savePassword} noValidate>
+          <div className="field">
+            <label className="lab" htmlFor="acc-cur">
+              {t('Current password', 'كلمة السر الحالية')}
+            </label>
+            <input id="acc-cur" className="inp" type="password" value={cur} onChange={(e) => setCur(e.target.value)} />
+          </div>
+          <div className="field">
+            <label className="lab" htmlFor="acc-new">
+              {t('New password', 'كلمة السر الجديدة')}
+            </label>
+            <input
+              id="acc-new"
+              className="inp"
+              type="password"
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+              placeholder={t('At least 6 characters', '6 حروف على الأقل')}
+            />
+          </div>
+          <div className="field">
+            <label className="lab" htmlFor="acc-again">
+              {t('New password again', 'كلمة السر الجديدة تاني')}
+            </label>
+            <input id="acc-again" className="inp" type="password" value={again} onChange={(e) => setAgain(e.target.value)} />
+          </div>
+          <div className="btnrow" style={{ marginTop: 16 }}>
+            <button className="btn alt" type="submit">
+              {t('Change password', 'تغيير كلمة السر')}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <p className="muted" style={{ marginTop: 18 }}>
+        {t('Signed in as ', 'مسجل كـ ')}
+        {user.name} · {S.fmtDate(user.createdAt, lang)}
+      </p>
+    </div>
+  );
+}
