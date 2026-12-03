@@ -1158,3 +1158,26 @@ textarea.inp {
   color: #6b6880;
   margin-top: 3px;
 }
+
+.pickchip {
+  border: 1px solid var(--b);
+  background: #fff;
+  color: var(--n);
+  border-radius: 999px;
+  padding: 10px 14px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.pickchip.on {
+  background: var(--p-l);
+  border-color: var(--p);
+  color: var(--p-d);
+}
+
+.pricebox .amount {
+  direction: ltr;
+}
