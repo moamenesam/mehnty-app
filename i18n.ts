@@ -51,6 +51,7 @@ export const CATEGORIES: { key: string; en: string; ar: string }[] = [
   { key: 'ac', en: 'AC', ar: 'تكييف' },
   { key: 'painting', en: 'Painting', ar: 'نقاشة' },
   { key: 'carpentry', en: 'Carpentry', ar: 'نجارة' },
+  { key: 'aluminium', en: 'Aluminium', ar: 'ألوميتال' },
   { key: 'appliances', en: 'Appliances', ar: 'أجهزة' },
   { key: 'doors', en: 'Doors and locks', ar: 'أبواب وأقفال' },
   { key: 'other', en: 'Something else', ar: 'حاجة تانية' },
