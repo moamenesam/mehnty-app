@@ -220,6 +220,18 @@ export function signIn(phoneRaw: string, password: string): { ok: boolean; error
   return { ok: true };
 }
 
+export function deleteAccount(): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'nouser' };
+  commit({
+    ...db,
+    users: db.users.filter((u) => u.id !== me.id),
+    requests: db.requests.filter((r) => r.customerId !== me.id && r.technicianId !== me.id),
+    session: null,
+  });
+  return { ok: true };
+}
+
 export function signOut() {
   commit({ ...db, session: null });
 }
