@@ -11,6 +11,7 @@ export interface User {
   pass: string;
   area: string;
   active: boolean;
+  cats?: string[];
   createdAt: string;
 }
 
@@ -499,7 +500,24 @@ export function setUserActive(id: string, active: boolean): { ok: boolean; error
 
 /* ---------- account ---------- */
 
-export function updateProfile(input: { name: string; phone: string; area?: string }): { ok: boolean; error?: string } {
+/* Categories a technician works in. No categories means he sees every open request. */
+export function techCats(userId: string): string[] {
+  const u = db.users.find((x) => x.id === userId);
+  return (u && u.cats) || [];
+}
+
+export function requestMatchesTech(r: Req, userId: string): boolean {
+  const cats = techCats(userId);
+  if (!cats.length) return true;
+  return cats.indexOf(r.category) >= 0;
+}
+
+export function updateProfile(input: {
+  name: string;
+  phone: string;
+  area?: string;
+  cats?: string[];
+}): { ok: boolean; error?: string } {
   const me = currentUser();
   if (!me) return { ok: false, error: 'auth' };
   const name = input.name.trim();
@@ -508,7 +526,8 @@ export function updateProfile(input: { name: string; phone: string; area?: strin
   if (!PHONE_RE.test(phone)) return { ok: false, error: 'phone' };
   if (db.users.some((u) => u.id !== me.id && u.phone === phone)) return { ok: false, error: 'exists' };
   const area = (input.area === undefined ? me.area : input.area).trim();
-  const users = db.users.map((u) => (u.id === me.id ? { ...u, name, phone, area } : u));
+  const cats = input.cats === undefined ? me.cats : input.cats.slice(0, 12);
+  const users = db.users.map((u) => (u.id === me.id ? { ...u, name, phone, area, cats } : u));
   commit({ ...db, users });
   return { ok: true };
 }
@@ -548,4 +567,4 @@ export function fmtDate(iso: string, lang: string): string {
   } catch (e) {
     return d.toISOString().slice(0, 16).replace('T', ' ');
   }
-}
+         }
