@@ -267,6 +267,7 @@ export default function App() {
             <b>{user.name}</b>
             <span>{roleLabel}</span>
           </span>
+          <span className="chip-lab">{t('Account', 'حسابي')}</span>
         </button>
         <LangButton />
         <button className="iconbtn" onClick={() => { S.signOut(); navigate('/'); }}>
