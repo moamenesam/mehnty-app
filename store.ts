@@ -15,6 +15,7 @@ export interface User {
   verified?: boolean;
   favs?: string[];
   geo?: { lat: number; lng: number };
+  docs?: { idCard?: string; criminal?: string };
   createdAt: string;
 }
 
@@ -511,6 +512,20 @@ export function sendMessage(id: string, text: string): { ok: boolean; error?: st
       : x.events,
   }));
   return { ok: true };
+}
+
+/* Signup documents for a technician: national ID photo and criminal record certificate. */
+export function setUserDocs(id: string, docs: { idCard?: string; criminal?: string }): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me || me.id !== id) return { ok: false, error: 'auth' };
+  const users = db.users.map((u) => (u.id === id ? { ...u, docs: { ...(u.docs || {}), ...docs } } : u));
+  commit({ ...db, users });
+  return { ok: true };
+}
+
+export function hasDocs(id: string): boolean {
+  const u = userById(id);
+  return !!u && !!u.docs && !!u.docs.idCard && !!u.docs.criminal;
 }
 
 /* Admin approves a technician; only verified technicians can quote on jobs. */
