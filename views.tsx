@@ -37,18 +37,63 @@ export function Empty({ title, text }: { title: string; text: string }) {
   );
 }
 
+const NOTE_LABEL: Record<string, { en: string; ar: string }> = {
+  before_photo: { en: 'Before photo added', ar: 'صورة قبل الشغل' },
+  after_photo: { en: 'After photo added', ar: 'صورة بعد الشغل' },
+  before_skipped: { en: 'Started without a before photo', ar: 'بدأ من غير صورة قبل' },
+  after_skipped: { en: 'Finished without an after photo', ar: 'خلص من غير صورة بعد' },
+  quote_declined: { en: 'Customer declined the price - request is open again', ar: 'العميل رفض السعر - الطلب رجع مفتوح' },
+  chat_started: { en: 'Conversation started', ar: 'بدأت المحادثة' },
+  rated_technician: { en: 'Customer rated the technician', ar: 'العميل قيّم الفني' },
+  rated_customer: { en: 'Technician rated the customer', ar: 'الفني قيّم العميل' },
+};
+
+/* average rating, computed from stored ratings */
+export function RatingLine({ userId }: { userId: string }) {
+  const r = S.ratingOf(userId);
+  if (!r.count) return null;
+  return (
+    <span className="ratingline" title={t('Average rating', 'متوسط التقييم')}>
+      <span aria-hidden="true">★</span>
+      {r.avg.toFixed(1)}
+      <span style={{ fontWeight: 500, opacity: 0.75 }}>({r.count})</span>
+    </span>
+  );
+}
+
+function StarPick({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <div className="stars" role="group" aria-label={t('Stars', 'النجوم')}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button
+          key={n}
+          type="button"
+          className={'starbtn' + (n <= value ? ' on' : '')}
+          aria-label={String(n)}
+          onClick={() => onChange(n)}
+        >
+          ★
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Timeline({ events }: { events: S.ReqEvent[] }) {
   const lang = useLang();
   return (
     <ul className="timeline">
-      {events.map((e, i) => (
-        <li key={i}>
-          <b>{statusLabel(e.status)}</b>
-          <span>
-            {S.fmtDate(e.at, lang)} · {e.by}
-          </span>
-        </li>
-      ))}
+      {events.map((e, i) => {
+        const note = e.kind === 'note' && e.text ? NOTE_LABEL[e.text] : null;
+        return (
+          <li key={i}>
+            <b>{note ? (getLang() === 'ar' ? note.ar : note.en) : statusLabel(e.status)}</b>
+            <span>
+              {S.fmtDate(e.at, lang)} · {e.by}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -68,6 +113,7 @@ function ReqCard({ r, onOpen }: { r: S.Req; onOpen: () => void }) {
       </div>
       <div className="foot">
         <span className="code">{r.code}</span>
+        {r.price !== undefined && <span className="price-tag">{r.price} EGP</span>}
         <span className="spacer" />
         <span>{S.fmtDate(r.createdAt, lang)}</span>
       </div>
@@ -104,8 +150,9 @@ export function CustomerPage({
   }
 
   const mine = S.getDB().requests.filter((r) => r.customerId === user.id);
-  const active = mine.filter((r) => r.status !== 'done' && r.status !== 'cancelled');
-  const past = mine.filter((r) => r.status === 'done' || r.status === 'cancelled');
+  const closed = (s: S.Status) => s === 'done' || s === 'rated' || s === 'cancelled';
+  const active = mine.filter((r) => !closed(r.status));
+  const past = mine.filter((r) => closed(r.status));
 
   return (
     <div className="wrap">
@@ -472,6 +519,19 @@ export function RequestView({
   const [msg, setMsg] = useState('');
   const [imgs, setImgs] = useState<P.Photo[]>([]);
   const [zoom, setZoom] = useState<P.Photo | null>(null);
+  const [before, setBefore] = useState<P.Photo[]>([]);
+  const [after, setAfter] = useState<P.Photo[]>([]);
+  const [prompt, setPrompt] = useState<'' | 'before' | 'after'>('');
+  const [picked, setPicked] = useState<{ id: string; dataUrl: string; w: number; h: number; bytes: number }[]>([]);
+  const [pbusy, setPbusy] = useState(false);
+  const [skipAsk, setSkipAsk] = useState(false);
+  const [quotePrice, setQuotePrice] = useState('');
+  const [quoteNote, setQuoteNote] = useState('');
+  const [stars, setStars] = useState(0);
+  const [rateNote, setRateNote] = useState('');
+  const [chatText, setChatText] = useState('');
+  const beforeKey = (r.beforePhotos || []).join(',');
+  const afterKey = (r.afterPhotos || []).join(',');
   const photoKey = (r.photos || []).join(',');
   useEffect(() => {
     let alive = true;
@@ -487,6 +547,18 @@ export function RequestView({
       alive = false;
     };
   }, [r.id, photoKey]);
+  useEffect(() => {
+    let alive = true;
+    const b = r.beforePhotos || [];
+    const a = r.afterPhotos || [];
+    if (b.length) P.getPhotos(b).then((l) => alive && setBefore(l));
+    else setBefore([]);
+    if (a.length) P.getPhotos(a).then((l) => alive && setAfter(l));
+    else setAfter([]);
+    return () => {
+      alive = false;
+    };
+  }, [r.id, beforeKey, afterKey]);
   const tech = S.userById(r.technicianId);
   const customer = S.userById(r.customerId);
 
@@ -494,11 +566,153 @@ export function RequestView({
   const isAdmin = user.role === 'admin';
   const isOwner = user.role === 'customer' && r.customerId === user.id;
   const mineTech = isTech && r.technicianId === user.id;
+  const canChat = !!r.technicianId && (isOwner || mineTech || isAdmin);
 
   function act(fn: () => { ok: boolean; error?: string }, back: string) {
     const res = fn();
     if (!res.ok) setMsg(t('That action is not allowed now.', 'الإجراء ده مش متاح دلوقتي.'));
     else if (back) navigate(back);
+  }
+
+  function sendQuote() {
+    setMsg('');
+    const res = S.quoteRequest(r.id, Number(quotePrice), quoteNote);
+    if (!res.ok) {
+      setMsg(
+        res.error === 'price'
+          ? t('Enter your price in Egyptian pounds.', 'اكتب سعرك بالجنيه.')
+          : t('That action is not allowed now.', 'الإجراء ده مش متاح دلوقتي.')
+      );
+      return;
+    }
+    setQuotePrice('');
+    setQuoteNote('');
+  }
+
+  function rateTech() {
+    setMsg('');
+    if (!stars) {
+      setMsg(t('Pick a star rating first.', 'اختار النجوم الأول.'));
+      return;
+    }
+    const res = S.rateTechnician(r.id, stars, rateNote);
+    if (!res.ok) {
+      setMsg(t('That action is not allowed now.', 'الإجراء ده مش متاح دلوقتي.'));
+      return;
+    }
+    setStars(0);
+    setRateNote('');
+  }
+
+  function rateCust() {
+    setMsg('');
+    if (!stars) {
+      setMsg(t('Pick a star rating first.', 'اختار النجوم الأول.'));
+      return;
+    }
+    const res = S.rateCustomer(r.id, stars, rateNote);
+    if (!res.ok) {
+      setMsg(t('That action is not allowed now.', 'الإجراء ده مش متاح دلوقتي.'));
+      return;
+    }
+    setStars(0);
+    setRateNote('');
+  }
+
+  function sendMsg(e: FormEvent) {
+    e.preventDefault();
+    setMsg('');
+    const res = S.sendMessage(r.id, chatText);
+    if (!res.ok) {
+      setMsg(
+        res.error === 'empty'
+          ? t('Write a message first.', 'اكتب رسالة الأول.')
+          : t('That action is not allowed now.', 'الإجراء ده مش متاح دلوقتي.')
+      );
+      return;
+    }
+    setChatText('');
+  }
+
+  function openPrompt(which: 'before' | 'after') {
+    setMsg('');
+    setPicked([]);
+    setSkipAsk(false);
+    setPrompt(which);
+  }
+
+  async function pickJobPhotos(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    setPbusy(true);
+    const added: { id: string; dataUrl: string; w: number; h: number; bytes: number }[] = [];
+    for (const f of files.slice(0, 3)) {
+      try {
+        const c = await P.compressImage(f);
+        added.push({ id: P.newPhotoId(), dataUrl: c.dataUrl, w: c.w, h: c.h, bytes: c.bytes });
+      } catch (er) {
+        setMsg(t('That photo could not be read.', 'الصورة دي مقدرتش تتقرأ.'));
+      }
+    }
+    setPicked((prev) => [...prev, ...added]);
+    setPbusy(false);
+  }
+
+  async function storePicked(kind: 'before' | 'after') {
+    const ids: string[] = [];
+    for (const p of picked) {
+      try {
+        await P.savePhoto({
+          id: p.id,
+          requestId: r.id,
+          dataUrl: p.dataUrl,
+          w: p.w,
+          h: p.h,
+          bytes: p.bytes,
+          createdAt: new Date().toISOString(),
+        });
+        ids.push(p.id);
+      } catch (er) {
+        setMsg(t('That photo could not be saved on this device.', 'الصورة مقدرتش تتحفظ على الجهاز.'));
+      }
+    }
+    if (ids.length) S.addJobPhoto(r.id, kind, ids);
+    return ids.length;
+  }
+
+  async function startJob(withPhoto: boolean) {
+    if (withPhoto) {
+      const n = await storePicked('before');
+      if (!n) {
+        setMsg(t('Pick a photo first, or start without one.', 'اختار صورة الأول، أو ابدأ من غيرها.'));
+        return;
+      }
+    } else {
+      S.noteJob(r.id, 'before_skipped');
+    }
+    const res = S.updateStatus(r.id, 'in_progress');
+    if (!res.ok) setMsg(t('That action is not allowed now.', 'الإجراء ده مش متاح دلوقتي.'));
+    setPrompt('');
+    setPicked([]);
+    setSkipAsk(false);
+  }
+
+  async function finishJob(withPhoto: boolean) {
+    if (withPhoto) {
+      const n = await storePicked('after');
+      if (!n) {
+        setMsg(t('Pick a photo first, or finish without one.', 'اختار صورة الأول، أو خلّص من غيرها.'));
+        return;
+      }
+    } else {
+      S.noteJob(r.id, 'after_skipped');
+    }
+    const res = S.updateStatus(r.id, 'done');
+    if (!res.ok) setMsg(t('That action is not allowed now.', 'الإجراء ده مش متاح دلوقتي.'));
+    setPrompt('');
+    setPicked([]);
+    setSkipAsk(false);
   }
 
   return (
@@ -538,6 +752,12 @@ export function RequestView({
             <dd>
               {customer ? customer.name : '-'}
               {customer ? ' · ' + customer.phone : ''}
+              {customer && (
+                <>
+                  {' '}
+                  <RatingLine userId={customer.id} />
+                </>
+              )}
             </dd>
           </div>
           <div>
@@ -545,10 +765,147 @@ export function RequestView({
             <dd>
               {tech ? tech.name : t('Not assigned yet', 'لسه متعينش')}
               {tech ? ' · ' + tech.phone : ''}
+              {tech && (
+                <>
+                  {' '}
+                  <RatingLine userId={tech.id} />
+                </>
+              )}
             </dd>
           </div>
         </dl>
       </div>
+
+      {r.price !== undefined && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Price quote', 'عرض السعر')}
+          </h2>
+          <div className="pricebox">
+            <span className="amount">{r.price} EGP</span>
+            {tech && <span className="muted">{t('from ', 'من ') + tech.name}</span>}
+          </div>
+          {r.priceNote && (
+            <p className="muted" dir="auto" style={{ marginTop: 6 }}>
+              {r.priceNote}
+            </p>
+          )}
+          <p className="muted" style={{ marginTop: 8 }}>
+            {r.status === 'quoted'
+              ? isOwner
+                ? t('Approve this price before the technician starts.', 'وافق على السعر ده قبل ما الفني يبدأ.')
+                : t('Waiting for the customer to approve this price.', 'مستنيين العميل يوافق على السعر.')
+              : t('The customer approved this price.', 'العميل وافق على السعر.')}
+          </p>
+          {isOwner && r.status === 'quoted' && (
+            <div className="btnrow" style={{ marginTop: 12 }}>
+              <button className="btn" onClick={() => act(() => S.approveQuote(r.id), '')}>
+                {t('Approve price', 'وافق على السعر')}
+              </button>
+              <button className="btn ghost" onClick={() => act(() => S.declineQuote(r.id), '')}>
+                {t('Decline price', 'ارفض السعر')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {canChat && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Conversation', 'المحادثة')}
+          </h2>
+          <p className="muted">
+            {isAdmin
+              ? t('Messages between the customer and the technician.', 'الرسايل بين العميل والفني.')
+              : t('Talk to the other side about this job.', 'اتكلم مع الطرف التاني بخصوص الشغل ده.')}
+          </p>
+          <div className="thread">
+            {(r.msgs || []).length === 0 ? (
+              <p className="muted">{t('No messages yet.', 'لسه مفيش رسايل.')}</p>
+            ) : (
+              (r.msgs || []).map((m) => (
+                <div key={m.id} className={'bubble' + (m.by === user.id ? ' me' : '')}>
+                  <div className="btext" dir="auto">
+                    {m.text}
+                  </div>
+                  <div className="bmeta">
+                    {m.name} · {S.fmtDate(m.at, lang)}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          {!isAdmin && (
+            <form onSubmit={sendMsg}>
+              <div className="field">
+                <label className="lab" htmlFor="chat-inp">
+                  {t('Message', 'الرسالة')}
+                </label>
+                <input
+                  id="chat-inp"
+                  className="inp"
+                  value={chatText}
+                  onChange={(e) => setChatText(e.target.value)}
+                  dir="auto"
+                  placeholder={t('Write a message...', 'اكتب رسالة...')}
+                />
+              </div>
+              <div className="btnrow" style={{ marginTop: 10 }}>
+                <button className="btn" type="submit">
+                  {t('Send', 'ابعت')}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {isTech && r.status === 'open' && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Your price for this job', 'سعرك للشغل ده')}
+          </h2>
+          <p className="muted">
+            {t(
+              'Enter your price. The customer sees it and approves before you start.',
+              'اكتب سعرك. العميل بيشوفه وبيوافق قبل ما تبدأ.'
+            )}
+          </p>
+          <div className="field">
+            <label className="lab" htmlFor="q-price">
+              {t('Price (EGP)', 'السعر (جنيه)')}
+            </label>
+            <input
+              id="q-price"
+              className="inp"
+              value={quotePrice}
+              onChange={(e) => setQuotePrice(e.target.value)}
+              inputMode="numeric"
+              dir="ltr"
+              placeholder="0"
+            />
+          </div>
+          <div className="field">
+            <label className="lab" htmlFor="q-note">
+              {t('Note (optional)', 'ملاحظة (اختياري)')}
+            </label>
+            <input
+              id="q-note"
+              className="inp"
+              value={quoteNote}
+              onChange={(e) => setQuoteNote(e.target.value)}
+              dir="auto"
+              placeholder={t('Parts included, visit time...', 'شامل القطع، وقت الزيارة...')}
+            />
+          </div>
+          <div className="btnrow" style={{ marginTop: 14 }}>
+            <button className="btn" onClick={sendQuote}>
+              {t('Send price', 'ابعت السعر')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {imgs.length > 0 && (
         <div className="card pad" style={{ marginTop: 14 }}>
@@ -597,22 +954,17 @@ export function RequestView({
       )}
 
       <div className="btnrow" style={{ marginTop: 14 }}>
-        {isTech && r.status === 'open' && (
-          <button className="btn" onClick={() => act(() => S.acceptRequest(r.id), '/technician/r/' + r.id)}>
-            {t('Accept job', 'اقبل الطلب')}
-          </button>
-        )}
-        {mineTech && r.status === 'accepted' && (
-          <button className="btn coral" onClick={() => act(() => S.updateStatus(r.id, 'in_progress'), '')}>
+        {mineTech && r.status === 'approved' && (
+          <button className="btn coral" onClick={() => openPrompt('before')}>
             {t('Start job', 'ابدأ الشغل')}
           </button>
         )}
         {mineTech && r.status === 'in_progress' && (
-          <button className="btn" onClick={() => act(() => S.updateStatus(r.id, 'done'), '')}>
+          <button className="btn" onClick={() => openPrompt('after')}>
             {t('Mark as done', 'خلصت الشغل')}
           </button>
         )}
-        {(isOwner || isAdmin) && (r.status === 'open' || r.status === 'accepted' || r.status === 'in_progress') && (
+        {(isOwner || isAdmin) && (r.status === 'open' || r.status === 'quoted' || r.status === 'approved' || r.status === 'in_progress') && (
           <button
             className="btn ghost"
             onClick={() => act(() => S.cancelRequest(r.id), isAdmin ? '/admin' : '/customer')}
@@ -621,6 +973,190 @@ export function RequestView({
           </button>
         )}
       </div>
+
+      {isOwner && (r.status === 'done' || r.status === 'rated') && !r.customerRating && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Rate the technician', 'قيّم الفني')}
+          </h2>
+          <p className="muted">
+            {t('How was the work? Your rating shows on the technician profile.', 'الشغل كان إزاي؟ تقييمك بيظهر على حساب الفني.')}
+          </p>
+          <StarPick value={stars} onChange={setStars} />
+          <div className="field" style={{ marginTop: 10 }}>
+            <label className="lab" htmlFor="rate-note">
+              {t('Comment (optional)', 'تعليق (اختياري)')}
+            </label>
+            <input
+              id="rate-note"
+              className="inp"
+              value={rateNote}
+              onChange={(e) => setRateNote(e.target.value)}
+              dir="auto"
+            />
+          </div>
+          <div className="btnrow" style={{ marginTop: 12 }}>
+            <button className="btn" onClick={rateTech}>
+              {t('Send rating', 'ابعت التقييم')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mineTech && (r.status === 'done' || r.status === 'rated') && !r.techRating && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Rate the customer', 'قيّم العميل')}
+          </h2>
+          <p className="muted">
+            {t('How was the customer? Your rating shows on their account.', 'العميل كان إزاي؟ تقييمك بيظهر على حسابه.')}
+          </p>
+          <StarPick value={stars} onChange={setStars} />
+          <div className="field" style={{ marginTop: 10 }}>
+            <label className="lab" htmlFor="rate-note2">
+              {t('Comment (optional)', 'تعليق (اختياري)')}
+            </label>
+            <input
+              id="rate-note2"
+              className="inp"
+              value={rateNote}
+              onChange={(e) => setRateNote(e.target.value)}
+              dir="auto"
+            />
+          </div>
+          <div className="btnrow" style={{ marginTop: 12 }}>
+            <button className="btn" onClick={rateCust}>
+              {t('Send rating', 'ابعت التقييم')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isOwner && r.customerRating && (
+        <p className="muted" style={{ marginTop: 12 }}>
+          {t('You rated the technician ', 'إنت قيّمت الفني ') + r.customerRating.stars + '/5'}
+          {r.customerRating.comment ? ' · ' + r.customerRating.comment : ''}
+        </p>
+      )}
+      {mineTech && r.techRating && (
+        <p className="muted" style={{ marginTop: 12 }}>
+          {t('You rated the customer ', 'إنت قيّمت العميل ') + r.techRating.stars + '/5'}
+          {r.techRating.comment ? ' · ' + r.techRating.comment : ''}
+        </p>
+      )}
+
+      {prompt && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {prompt === 'before' ? t('Photo before you start', 'صورة قبل ما تبدأ') : t('Photo of the finished work', 'صورة بعد ما تخلص')}
+          </h2>
+          <p className="muted">
+            {prompt === 'before'
+              ? t(
+                  'Take a photo of the problem before you start, so the customer sees what you found.',
+                  'صوّر المشكلة قبل ما تبدأ، عشان العميل يشوف إيه اللي كان.'
+                )
+              : t(
+                  'Take a photo of the finished work before you close the job.',
+                  'صوّر الشغل بعد ما تخلص قبل ما تقفل الطلب.'
+                )}
+          </p>
+          {picked.length > 0 && (
+            <div className="thumbs">
+              {picked.map((p) => (
+                <div className="thumb" key={p.id}>
+                  <img src={p.dataUrl} alt="" />
+                  <button
+                    type="button"
+                    className="thumbx"
+                    aria-label={t('Remove photo', 'شيل الصورة')}
+                    onClick={() => setPicked((prev) => prev.filter((x) => x.id !== p.id))}
+                  >
+                    x
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <label className={'btn ghost sm filebtn' + (pbusy ? ' busy' : '')}>
+            {pbusy
+              ? t('Preparing...', 'بجهز...')
+              : picked.length
+              ? t('Add another photo', 'ضيف صورة تانية')
+              : t('Add photo', 'ضيف صورة')}
+            <input type="file" accept="image/*" onChange={pickJobPhotos} disabled={pbusy} />
+          </label>
+          <div className="btnrow" style={{ marginTop: 12 }}>
+            <button
+              className="btn"
+              disabled={!picked.length || pbusy}
+              onClick={() => (prompt === 'before' ? startJob(true) : finishJob(true))}
+            >
+              {prompt === 'before' ? t('Start job with this photo', 'ابدأ بالصورة دي') : t('Finish with this photo', 'خلّص بالصورة دي')}
+            </button>
+            <button
+              className="btn ghost"
+              onClick={() => (prompt === 'before' ? startJob(false) : skipAsk ? finishJob(false) : setSkipAsk(true))}
+            >
+              {prompt === 'before'
+                ? t('Start without a photo', 'ابدأ من غير صورة')
+                : skipAsk
+                ? t('Yes, finish without a photo', 'أيوه، خلّص من غير صورة')
+                : t('Finish without a photo', 'خلّص من غير صورة')}
+            </button>
+            <button
+              className="btn ghost"
+              onClick={() => {
+                setPrompt('');
+                setPicked([]);
+                setSkipAsk(false);
+              }}
+            >
+              {t('Cancel', 'إلغاء')}
+            </button>
+          </div>
+          {skipAsk && prompt === 'after' && (
+            <p className="muted" style={{ marginTop: 8 }}>
+              {t(
+                'No after photo yet. The customer will see the job closed without one.',
+                'لسه مفيش صورة بعد الشغل. العميل هيلاقي الطلب مقفول من غير صورة.'
+              )}
+            </p>
+          )}
+        </div>
+      )}
+
+      {(before.length > 0 || after.length > 0) && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Job photos', 'صور الشغل')}
+          </h2>
+          {before.length > 0 && (
+            <>
+              <p className="lab">{t('Before', 'قبل')}</p>
+              <div className="thumbs">
+                {before.map((p) => (
+                  <button type="button" className="thumb" key={p.id} onClick={() => setZoom(p)}>
+                    <img src={p.dataUrl} alt="" />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {after.length > 0 && (
+            <>
+              <p className="lab">{t('After', 'بعد')}</p>
+              <div className="thumbs">
+                {after.map((p) => (
+                  <button type="button" className="thumb" key={p.id} onClick={() => setZoom(p)}>
+                    <img src={p.dataUrl} alt="" />
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="section">
         <h2 className="h2">{t('History', 'السجل')}</h2>
@@ -663,8 +1199,8 @@ export function TechnicianPage({
 
   const open = db.requests.filter((r) => r.status === 'open');
   const mine = db.requests.filter((r) => r.technicianId === user.id);
-  const active = mine.filter((r) => r.status === 'accepted' || r.status === 'in_progress');
-  const done = mine.filter((r) => r.status === 'done');
+  const active = mine.filter((r) => r.status === 'quoted' || r.status === 'approved' || r.status === 'in_progress');
+  const done = mine.filter((r) => r.status === 'done' || r.status === 'rated');
 
   return (
     <div className="wrap">
@@ -727,7 +1263,7 @@ export function TechnicianPage({
 
 /* ---------- admin ---------- */
 
-const FILTERS: (S.Status | 'all')[] = ['all', 'open', 'accepted', 'in_progress', 'done', 'cancelled'];
+const FILTERS: (S.Status | 'all')[] = ['all', 'open', 'quoted', 'approved', 'in_progress', 'done', 'rated', 'cancelled'];
 
 export function AdminPage({
   user,
@@ -752,8 +1288,8 @@ export function AdminPage({
   const counts = {
     users: db.users.length,
     open: db.requests.filter((r) => r.status === 'open').length,
-    active: db.requests.filter((r) => r.status === 'accepted' || r.status === 'in_progress').length,
-    done: db.requests.filter((r) => r.status === 'done').length,
+    active: db.requests.filter((r) => r.status === 'quoted' || r.status === 'approved' || r.status === 'in_progress').length,
+    done: db.requests.filter((r) => r.status === 'done' || r.status === 'rated').length,
   };
 
   return (
@@ -827,7 +1363,7 @@ export function AdminPage({
                       <button className="linkbtn" onClick={() => navigate('/admin/r/' + r.id)}>
                         {t('Open', 'فتح')}
                       </button>
-                      {(r.status === 'open' || r.status === 'accepted' || r.status === 'in_progress') && (
+                      {(r.status === 'open' || r.status === 'quoted' || r.status === 'approved' || r.status === 'in_progress') && (
                         <button
                           className="linkbtn danger"
                           onClick={() => {
@@ -971,6 +1507,20 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
           <p className="muted">{t('Your name, number and password.', 'اسمك ورقمك وكلمة السر.')}</p>
         </div>
         <span className="chip sm">{roleLabel(user.role)}</span>
+        {(() => {
+          const rr = S.ratingOf(user.id);
+          return rr.count ? (
+            <span className="ratingline">
+              <span aria-hidden="true">★</span>
+              {rr.avg.toFixed(1)}
+              <span style={{ fontWeight: 500, opacity: 0.75 }}>
+                ({rr.count} {t('ratings', 'تقييم')})
+              </span>
+            </span>
+          ) : (
+            <span className="chip sm">{t('No ratings yet', 'لسه مفيش تقييم')}</span>
+          );
+        })()}
       </div>
 
       <div className="card pad">
@@ -1061,4 +1611,4 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
       </p>
     </div>
   );
-}
+                }
