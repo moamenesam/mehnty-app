@@ -1838,6 +1838,8 @@ const NOTIF_LABEL: Record<string, { en: string; ar: string }> = {
   new_message: { en: 'New message on your request', ar: 'رسالة جديدة على طلبك' },
   approved_start: { en: 'The customer approved your price, you can start', ar: 'العميل وافق على سعرك، تقدر تبدأ' },
   rate_customer: { en: 'Rate the customer on a finished job', ar: 'قيّم العميل على شغل خلص' },
+  new_signup: { en: 'A new account signed up, review it', ar: 'حساب جديد سجّل، محتاج مراجعتك' },
+  docs_pending: { en: 'A technician sent his documents, waiting for approval', ar: 'فني بعت مستنداته مستني موافقتك' },
 };
 
 export function NotificationsPage({ user, navigate }: { user: S.User; navigate: (p: string) => void }) {
@@ -1860,16 +1862,19 @@ export function NotificationsPage({ user, navigate }: { user: S.User; navigate: 
       ) : (
         <div className="list">
           {list.map((n, i) => {
-            const r = S.requestById(n.requestId);
+            const r = n.requestId ? S.requestById(n.requestId) : null;
             const lab = NOTIF_LABEL[n.text];
+            const target = n.userId ? '/admin/user/' + n.userId : '/' + user.role + '/r/' + n.requestId;
+            const who = n.userId ? S.userById(n.userId) : null;
             return (
-              <button key={i} className="req" onClick={() => navigate('/' + user.role + '/r/' + n.requestId)}>
+              <button key={i} className="req" onClick={() => navigate(target)}>
                 <div className="top">
                   <span className="cat">{lab ? (getLang() === 'ar' ? lab.ar : lab.en) : n.text}</span>
                   {r && <StatusPill s={r.status} />}
+                  {who && <span className="pill quoted">{roleLabel(who.role)}</span>}
                 </div>
                 <div className="foot">
-                  <span className="code">{r ? r.code : ''}</span>
+                  <span className="code">{r ? r.code : who ? who.name : ''}</span>
                   <span className="spacer" />
                   <span>{S.fmtDate(n.at, lang)}</span>
                 </div>
@@ -1926,6 +1931,22 @@ export function AdminUserPage({ id, navigate }: { id: string; navigate: (p: stri
           </span>
         )}
       </div>
+
+      {u.role !== 'technician' && (
+        <div className="card pad">
+          <p className="muted" style={{ marginTop: 0 }}>
+            {t('New account. Review it, then mark it as reviewed.', 'حساب جديد. راجعه وبعدها علّمه كمراجَع.')}
+          </p>
+          <div className="btnrow">
+            <button className="btn" onClick={() => S.markReviewed(u.id)} disabled={!!u.seen}>
+              {u.seen ? t('Reviewed', 'تمت المراجعة') : t('Mark as reviewed', 'تمت المراجعة')}
+            </button>
+            <button className="btn ghost" onClick={() => S.setUserActive(u.id, !u.active)}>
+              {u.active ? t('Suspend account', 'إيقاف الحساب') : t('Restore account', 'تفعيل الحساب')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {u.role === 'technician' && (
         <div className="card pad">
@@ -2270,4 +2291,4 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
       </p>
     </div>
   );
-                }
+}
