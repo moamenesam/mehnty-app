@@ -44,6 +44,7 @@ const NOTE_LABEL: Record<string, { en: string; ar: string }> = {
   after_skipped: { en: 'Finished without an after photo', ar: 'خلص من غير صورة بعد' },
   quote_declined: { en: 'Customer declined the price - request is open again', ar: 'العميل رفض السعر - الطلب رجع مفتوح' },
   chat_started: { en: 'Conversation started', ar: 'بدأت المحادثة' },
+  cancelled: { en: 'Request cancelled', ar: 'الطلب اتلغى' },
   rated_technician: { en: 'Customer rated the technician', ar: 'العميل قيّم الفني' },
   rated_customer: { en: 'Technician rated the customer', ar: 'الفني قيّم العميل' },
 };
@@ -85,9 +86,10 @@ export function Timeline({ events }: { events: S.ReqEvent[] }) {
     <ul className="timeline">
       {events.map((e, i) => {
         const note = e.kind === 'note' && e.text ? NOTE_LABEL[e.text] : null;
+        const label = note ? (getLang() === 'ar' ? note.ar : note.en) : statusLabel(e.status);
         return (
           <li key={i}>
-            <b>{note ? (getLang() === 'ar' ? note.ar : note.en) : statusLabel(e.status)}</b>
+            <b>{e.note ? label + ': ' + e.note : label}</b>
             <span>
               {S.fmtDate(e.at, lang)} · {e.by}
             </span>
@@ -530,6 +532,8 @@ export function RequestView({
   const [stars, setStars] = useState(0);
   const [rateNote, setRateNote] = useState('');
   const [chatText, setChatText] = useState('');
+  const [cancelAsk, setCancelAsk] = useState(false);
+  const [cancelWhy, setCancelWhy] = useState('');
   const beforeKey = (r.beforePhotos || []).join(',');
   const afterKey = (r.afterPhotos || []).join(',');
   const photoKey = (r.photos || []).join(',');
@@ -965,14 +969,48 @@ export function RequestView({
           </button>
         )}
         {(isOwner || isAdmin) && (r.status === 'open' || r.status === 'quoted' || r.status === 'approved' || r.status === 'in_progress') && (
-          <button
-            className="btn ghost"
-            onClick={() => act(() => S.cancelRequest(r.id), isAdmin ? '/admin' : '/customer')}
-          >
+          <button className="btn ghost" onClick={() => setCancelAsk(true)}>
             {t('Cancel request', 'إلغاء الطلب')}
           </button>
         )}
       </div>
+
+      {cancelAsk && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Cancel this request?', 'تلغي الطلب ده؟')}
+          </h2>
+          <p className="muted">
+            {t('Tell us why, so the technician knows. The request closes and cannot be reopened.', 'قولنا السبب عشان الفني يعرف. الطلب هيتقفل ومش هيرجع تاني.')}
+          </p>
+          <div className="field">
+            <label className="lab" htmlFor="cancel-why">
+              {t('Reason', 'السبب')}
+            </label>
+            <input
+              id="cancel-why"
+              className="inp"
+              value={cancelWhy}
+              onChange={(e) => setCancelWhy(e.target.value)}
+              dir="auto"
+              placeholder={t('No longer needed, found someone else...', 'مش محتاجه خلاص، لقيت حد تاني...')}
+            />
+          </div>
+          <div className="btnrow" style={{ marginTop: 12 }}>
+            <button
+              className="btn danger"
+              onClick={() =>
+                act(() => S.cancelRequest(r.id, cancelWhy), isAdmin ? '/admin' : '/customer')
+              }
+            >
+              {t('Yes, cancel it', 'أيوة الغي الطلب')}
+            </button>
+            <button className="btn ghost" onClick={() => setCancelAsk(false)}>
+              {t('Keep it', 'سيبها زي ما هي')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {isOwner && (r.status === 'done' || r.status === 'rated') && !r.customerRating && (
         <div className="card pad" style={{ marginTop: 14 }}>
@@ -1641,4 +1679,4 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
       </p>
     </div>
   );
-}
+    }
