@@ -16,6 +16,7 @@ export interface User {
   favs?: string[];
   geo?: { lat: number; lng: number };
   docs?: { idCard?: string; criminal?: string };
+  seen?: boolean;
   createdAt: string;
 }
 
@@ -532,7 +533,15 @@ export function hasDocs(id: string): boolean {
 export function setVerified(id: string, verified: boolean): { ok: boolean; error?: string } {
   const me = currentUser();
   if (!me || me.role !== 'admin') return { ok: false, error: 'auth' };
-  const users = db.users.map((u) => (u.id === id ? { ...u, verified } : u));
+  const users = db.users.map((u) => (u.id === id ? { ...u, verified, seen: true } : u));
+  commit({ ...db, users });
+  return { ok: true };
+}
+
+export function markReviewed(id: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me || me.role !== 'admin') return { ok: false, error: 'auth' };
+  const users = db.users.map((u) => (u.id === id ? { ...u, seen: true } : u));
   commit({ ...db, users });
   return { ok: true };
 }
@@ -633,10 +642,28 @@ export function technicians(): User[] {
 }
 
 /* Things waiting on this user, newest first. Derived from the requests, never invented. */
-export function notifications(userId: string): { at: string; text: string; requestId: string; action: boolean }[] {
+export interface Notif {
+  at: string;
+  text: string;
+  requestId: string;
+  userId?: string;
+  action: boolean;
+}
+
+export function notifications(userId: string): Notif[] {
   const me = userById(userId);
   if (!me) return [];
-  const out: { at: string; text: string; requestId: string; action: boolean }[] = [];
+  const out: Notif[] = [];
+  /* Admin: accounts and documents waiting on him. Cleared when he approves or suspends. */
+  if (me.role === 'admin') {
+    for (const u of db.users) {
+      if (u.role === 'admin' || !u.active) continue;
+      if (!u.seen) out.push({ at: u.createdAt, text: 'new_signup', requestId: '', userId: u.id, action: true });
+      if (u.role === 'technician' && u.docs && (u.docs.idCard || u.docs.criminal) && !u.verified)
+        out.push({ at: u.createdAt, text: 'docs_pending', requestId: '', userId: u.id, action: true });
+    }
+    return out.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 20);
+  }
   for (const r of db.requests) {
     const isMine = r.customerId === userId;
     const isMyJob = r.technicianId === userId;
@@ -664,7 +691,7 @@ export function notifications(userId: string): { at: string; text: string; reque
 export function setUserActive(id: string, active: boolean): { ok: boolean; error?: string } {
   const me = currentUser();
   if (!me || me.role !== 'admin') return { ok: false, error: 'auth' };
-  const users = db.users.map((u) => (u.id === id ? { ...u, active } : u));
+  const users = db.users.map((u) => (u.id === id ? { ...u, active, seen: true } : u));
   commit({ ...db, users });
   return { ok: true };
 }
