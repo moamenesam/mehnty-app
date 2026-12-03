@@ -149,6 +149,9 @@ a {
   background: #fff;
   max-width: 230px;
 }
+.userchip .chip-lab {
+  display: none;
+}
 .userchip:hover {
   border-color: var(--p);
 }
@@ -878,14 +881,33 @@ textarea.inp {
   }
 
   .userchip {
-    max-width: 130px;
-    padding: 4px;
-    border: 0;
-    background: transparent;
+    max-width: none;
+    min-height: 44px;
+    padding: 4px 11px;
+    border: 1px solid var(--b);
+    background: #fff;
+    gap: 8px;
   }
 
   .userchip .who-txt {
     display: none;
+  }
+
+  .userchip .chip-lab {
+    display: inline;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--p-d);
+    white-space: nowrap;
+  }
+
+  .iconbtn,
+  .langbtn {
+    height: 44px;
+  }
+
+  .brand b {
+    font-size: 15px;
   }
 
   .brand span {
