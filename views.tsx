@@ -137,6 +137,7 @@ export function CustomerPage({
   useDB();
   const lang = useLang();
 
+  if (sub[0] === 'techs') return <TechSearch user={user} navigate={navigate} />;
   if (sub[0] === 'new') return <NewRequest user={user} navigate={navigate} />;
   if (sub[0] === 'r' && sub[1]) {
     const r = S.requestById(sub[1]);
@@ -152,6 +153,7 @@ export function CustomerPage({
   }
 
   const mine = S.getDB().requests.filter((r) => r.customerId === user.id);
+  const favTechs = S.technicians().filter((tc) => S.isFav(tc.id));
   const closed = (s: S.Status) => s === 'done' || s === 'rated' || s === 'cancelled';
   const active = mine.filter((r) => !closed(r.status));
   const past = mine.filter((r) => closed(r.status));
@@ -165,10 +167,35 @@ export function CustomerPage({
             {t('Track every job you booked, from request to done.', 'تابع كل طلب من أول ما تطلبه لحد ما يخلص.')}
           </p>
         </div>
+        <button className="btn ghost" onClick={() => navigate('/customer/techs')}>
+          {t('Find a technician', 'دوّر على فني')}
+        </button>
         <button className="btn coral" onClick={() => navigate('/customer/new')}>
           {t('Request a technician', 'اطلب فني')}
         </button>
       </div>
+
+      {favTechs.length > 0 && (
+        <div className="section">
+          <h2 className="h2">{t('Favourites', 'المفضلة')}</h2>
+          <div className="list">
+            {favTechs.map((tc) => (
+              <button key={tc.id} className="req" onClick={() => navigate('/tech/' + tc.id)}>
+                <div className="top">
+                  <span className="cat">{tc.name}</span>
+                  <RatingLine userId={tc.id} />
+                </div>
+                <div className="meta">
+                  <span dir="auto">{tc.area || t('Area not set', 'المنطقة مش محددة')}</span>
+                  <span>
+                    {S.completedJobs(tc.id)} {t('jobs done', 'شغلانة خلصت')}
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="section">
         <h2 className="h2">{t('Active', 'الشغال')}</h2>
@@ -1564,6 +1591,285 @@ export function AdminPage({
 
 /* ---------- account ---------- */
 
+export function TechProfilePage({
+  id,
+  user,
+  navigate,
+}: {
+  id: string;
+  user: S.User;
+  navigate: (p: string) => void;
+}) {
+  useDB();
+  useLang();
+  const tech = S.userById(id);
+  const [imgs, setImgs] = useState<P.Photo[]>([]);
+  const workKey = S.workPhotos(id).join(',');
+  useEffect(() => {
+    let alive = true;
+    const ids = workKey ? workKey.split(',') : [];
+    if (ids.length) P.getPhotos(ids).then((l) => alive && setImgs(l));
+    else setImgs([]);
+    return () => {
+      alive = false;
+    };
+  }, [id, workKey]);
+
+  if (!tech || tech.role !== 'technician') {
+    return (
+      <div className="wrap">
+        <p className="muted">{t('Technician not found.', 'الفني مش موجود.')}</p>
+      </div>
+    );
+  }
+  const rt = S.ratingOf(tech.id);
+  const cats = S.techCats(tech.id);
+
+  return (
+    <div className="wrap">
+      <button className="iconbtn" onClick={() => navigate(user.role === 'customer' ? '/customer/techs' : '/' + user.role)}>
+        {t('Back', 'رجوع')}
+      </button>
+      <div className="pagehead" style={{ marginTop: 14 }}>
+        <div className="grow">
+          <h1 className="h1">{tech.name}</h1>
+          <p className="muted">{tech.area || t('Area not set', 'المنطقة مش محددة')}</p>
+        </div>
+        <span className={'pill ' + (tech.verified ? 'done' : 'quoted')}>
+          {tech.verified ? t('Verified', 'موثّق') : t('Not verified', 'غير موثّق')}
+        </span>
+      </div>
+
+      <div className="card pad">
+        <div className="btnrow" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <span className="ratingline">
+            <span aria-hidden="true">★</span>
+            {rt.count ? rt.avg.toFixed(1) : '-'}
+            <span style={{ fontWeight: 500, opacity: 0.75 }}>
+              ({rt.count} {t('ratings', 'تقييم')})
+            </span>
+          </span>
+          <span className="chip sm">
+            {S.completedJobs(tech.id)} {t('jobs done', 'شغلانة خلصت')}
+          </span>
+        </div>
+        {cats.length > 0 && (
+          <div className="ratebox" style={{ marginTop: 12 }}>
+            {cats.map((c) => (
+              <span className="chip sm" key={c}>
+                {catLabel(c)}
+              </span>
+            ))}
+          </div>
+        )}
+        {user.role === 'customer' && (
+          <div className="btnrow" style={{ marginTop: 14 }}>
+            <button className="btn ghost" onClick={() => S.toggleFav(tech.id)}>
+              {S.isFav(tech.id) ? t('Remove from favourites', 'شيله من المفضلة') : t('Add to favourites', 'ضيفه للمفضلة')}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="card pad" style={{ marginTop: 14 }}>
+        <h2 className="h2" style={{ marginTop: 0 }}>
+          {t('Work photos', 'صور من الشغل')}
+        </h2>
+        {imgs.length === 0 ? (
+          <p className="muted">{t('No work photos yet.', 'لسه مفيش صور شغل.')}</p>
+        ) : (
+          <div className="thumbs">
+            {imgs.map((p) => (
+              <div className="thumb" key={p.id}>
+                <img src={p.dataUrl} alt="" />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TechSearch({ user, navigate }: { user: S.User; navigate: (p: string) => void }) {
+  useDB();
+  useLang();
+  const [cat, setCat] = useState('');
+  const [minRate, setMinRate] = useState(0);
+  const [maxKm, setMaxKm] = useState(0);
+  const myGeo = user.geo || (S.getDB().requests.find((r) => r.customerId === user.id && r.geo) || {}).geo;
+
+  const rows = S.technicians()
+    .filter((tc) => tc.verified)
+    .map((tc) => ({ tc, rt: S.ratingOf(tc.id), km: S.distanceKm(myGeo, tc.geo) }))
+    .filter((x) => (cat ? S.techCats(x.tc.id).indexOf(cat) >= 0 : true))
+    .filter((x) => (minRate ? x.rt.count > 0 && x.rt.avg >= minRate : true))
+    .filter((x) => (maxKm ? x.km !== null && x.km <= maxKm : true))
+    .sort((a, b) => {
+      if (a.km === null && b.km !== null) return 1;
+      if (b.km === null && a.km !== null) return -1;
+      if (a.km !== null && b.km !== null && a.km !== b.km) return a.km - b.km;
+      return b.rt.avg - a.rt.avg;
+    });
+
+  return (
+    <div className="wrap">
+      <button className="iconbtn" onClick={() => navigate('/customer')}>
+        {t('Back', 'رجوع')}
+      </button>
+      <div className="pagehead" style={{ marginTop: 14 }}>
+        <div className="grow">
+          <h1 className="h1">{t('Technicians', 'الفنيين')}</h1>
+          <p className="muted">{t('Filter by work, rating or distance.', 'فلتر بالمجال أو التقييم أو المسافة.')}</p>
+        </div>
+      </div>
+
+      <div className="card pad">
+        <div className="field">
+          <label className="lab">{t('Work', 'المجال')}</label>
+          <div className="ratebox">
+            <button type="button" className={'pickchip' + (cat === '' ? ' on' : '')} onClick={() => setCat('')}>
+              {t('All', 'الكل')}
+            </button>
+            {CATEGORIES.filter((c) => c.key !== 'other').map((c) => (
+              <button
+                type="button"
+                key={c.key}
+                className={'pickchip' + (cat === c.key ? ' on' : '')}
+                onClick={() => setCat(cat === c.key ? '' : c.key)}
+              >
+                {catLabel(c.key)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <label className="lab">{t('Rating', 'التقييم')}</label>
+          <div className="ratebox">
+            {[0, 3, 4, 4.5].map((v) => (
+              <button
+                type="button"
+                key={v}
+                className={'pickchip' + (minRate === v ? ' on' : '')}
+                onClick={() => setMinRate(v)}
+              >
+                {v === 0 ? t('Any', 'أي تقييم') : '★ ' + v + '+'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <label className="lab">{t('Distance', 'المسافة')}</label>
+          <div className="ratebox">
+            {[0, 5, 10, 25].map((v) => (
+              <button
+                type="button"
+                key={v}
+                className={'pickchip' + (maxKm === v ? ' on' : '')}
+                onClick={() => setMaxKm(v)}
+              >
+                {v === 0 ? t('Any distance', 'أي مسافة') : t('Within ', 'في حدود ') + v + ' km'}
+              </button>
+            ))}
+          </div>
+          {!myGeo && (
+            <p className="muted" style={{ marginTop: 8 }}>
+              {t(
+                'Set your location on a request or in your account to filter by distance.',
+                'حدد موقعك في طلب أو في حسابك عشان تفلتر بالمسافة.'
+              )}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="section">
+        <h2 className="h2">
+          {rows.length} {t('technicians', 'فني')}
+        </h2>
+        {rows.length === 0 ? (
+          <Empty title={t('No match', 'مفيش نتايج')} text={t('Loosen a filter and try again.', 'خفف الفلتر وجرب تاني.')} />
+        ) : (
+          <div className="list">
+            {rows.map(({ tc, rt, km }) => (
+              <button key={tc.id} className="req" onClick={() => navigate('/tech/' + tc.id)}>
+                <div className="top">
+                  <span className="cat">{tc.name}</span>
+                  <RatingLine userId={tc.id} />
+                </div>
+                <div className="meta">
+                  <span dir="auto">{tc.area || t('Area not set', 'المنطقة مش محددة')}</span>
+                  <span>
+                    {km === null ? t('Distance unknown', 'المسافة غير معروفة') : km + ' km'}
+                  </span>
+                  <span>
+                    {S.completedJobs(tc.id)} {t('jobs done', 'شغلانة')}
+                  </span>
+                </div>
+                <div className="foot">
+                  <span className="code">{S.techCats(tc.id).map((c) => catLabel(c)).join(' · ') || t('No categories set', 'مفيش مجالات')}</span>
+                  <span className="spacer" />
+                  <span>{rt.count ? '★ ' + rt.avg.toFixed(1) : t('No ratings yet', 'لسه مفيش تقييم')}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const NOTIF_LABEL: Record<string, { en: string; ar: string }> = {
+  quote_waiting: { en: 'A technician sent you a price to approve', ar: 'فني بعتلك سعر مستني موافقتك' },
+  rate_tech: { en: 'Rate the technician on a finished job', ar: 'قيّم الفني على شغل خلص' },
+  new_message: { en: 'New message on your request', ar: 'رسالة جديدة على طلبك' },
+  approved_start: { en: 'The customer approved your price, you can start', ar: 'العميل وافق على سعرك، تقدر تبدأ' },
+  rate_customer: { en: 'Rate the customer on a finished job', ar: 'قيّم العميل على شغل خلص' },
+};
+
+export function NotificationsPage({ user, navigate }: { user: S.User; navigate: (p: string) => void }) {
+  useDB();
+  const lang = useLang();
+  const list = S.notifications(user.id);
+  return (
+    <div className="wrap">
+      <button className="iconbtn" onClick={() => navigate('/' + user.role)}>
+        {t('Back', 'رجوع')}
+      </button>
+      <div className="pagehead" style={{ marginTop: 14 }}>
+        <div className="grow">
+          <h1 className="h1">{t('Notifications', 'التنبيهات')}</h1>
+          <p className="muted">{t('What is waiting on you right now.', 'اللي مستني منك دلوقتي.')}</p>
+        </div>
+      </div>
+      {list.length === 0 ? (
+        <Empty title={t('Nothing waiting', 'مفيش حاجة مستنياك')} text={t('New activity on your requests shows up here.', 'أي جديد على طلباتك بيظهر هنا.')} />
+      ) : (
+        <div className="list">
+          {list.map((n, i) => {
+            const r = S.requestById(n.requestId);
+            const lab = NOTIF_LABEL[n.text];
+            return (
+              <button key={i} className="req" onClick={() => navigate('/' + user.role + '/r/' + n.requestId)}>
+                <div className="top">
+                  <span className="cat">{lab ? (getLang() === 'ar' ? lab.ar : lab.en) : n.text}</span>
+                  {r && <StatusPill s={r.status} />}
+                </div>
+                <div className="foot">
+                  <span className="code">{r ? r.code : ''}</span>
+                  <span className="spacer" />
+                  <span>{S.fmtDate(n.at, lang)}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: string) => void }) {
   useDB();
   const lang = useLang();
@@ -1813,4 +2119,4 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
       </p>
     </div>
   );
-                        }
+            }
