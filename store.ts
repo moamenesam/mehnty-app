@@ -36,6 +36,7 @@ export interface ReqEvent {
   by: string;
   kind?: 'status' | 'note';
   text?: string;
+  note?: string;
 }
 
 export interface Req {
@@ -402,7 +403,7 @@ export function updateStatus(id: string, status: Status): { ok: boolean; error?:
   return { ok: true };
 }
 
-export function cancelRequest(id: string): { ok: boolean; error?: string } {
+export function cancelRequest(id: string, reason?: string): { ok: boolean; error?: string } {
   const me = currentUser();
   if (!me) return { ok: false, error: 'auth' };
   const r = requestById(id);
@@ -410,7 +411,18 @@ export function cancelRequest(id: string): { ok: boolean; error?: string } {
   const allowed = me.role === 'admin' || r.customerId === me.id;
   if (!allowed) return { ok: false, error: 'auth' };
   if (r.status === 'done' || r.status === 'rated' || r.status === 'cancelled') return { ok: false, error: 'closed' };
-  return updateStatus(id, 'cancelled');
+  const why = (reason || '').trim().slice(0, 300);
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    status: 'cancelled',
+    updatedAt: now,
+    events: [
+      ...x.events,
+      { status: 'cancelled', at: now, by: me.name, kind: 'note', text: 'cancelled', note: why || undefined },
+    ],
+  }));
+  return { ok: true };
 }
 
 export function setRequestPhotos(id: string, photos: string[]): { ok: boolean; error?: string } {
@@ -567,4 +579,4 @@ export function fmtDate(iso: string, lang: string): string {
   } catch (e) {
     return d.toISOString().slice(0, 16).replace('T', ' ');
   }
-         }
+}
