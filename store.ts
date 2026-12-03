@@ -33,6 +33,8 @@ export interface Req {
   createdAt: string;
   updatedAt: string;
   events: ReqEvent[];
+  photos?: string[];
+  geo?: { lat: number; lng: number; acc?: number };
 }
 
 export interface DB {
@@ -194,6 +196,8 @@ export function createRequest(input: {
   description: string;
   address: string;
   urgency: string;
+  photos?: string[];
+  geo?: { lat: number; lng: number; acc?: number };
 }): { ok: boolean; error?: string; id?: string } {
   const me = currentUser();
   if (!me || me.role !== 'customer') return { ok: false, error: 'auth' };
@@ -214,6 +218,8 @@ export function createRequest(input: {
     createdAt: now,
     updatedAt: now,
     events: [{ status: 'open', at: now, by: me.name }],
+    photos: input.photos || [],
+    geo: input.geo,
   };
   commit({ ...db, requests: [req, ...db.requests] });
   return { ok: true, id: req.id };
@@ -271,6 +277,16 @@ export function cancelRequest(id: string): { ok: boolean; error?: string } {
   if (!allowed) return { ok: false, error: 'auth' };
   if (r.status === 'done' || r.status === 'cancelled') return { ok: false, error: 'closed' };
   return updateStatus(id, 'cancelled');
+}
+
+export function setRequestPhotos(id: string, photos: string[]): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  if (r.customerId !== me.id && me.role !== 'admin') return { ok: false, error: 'auth' };
+  patch(id, (x) => ({ ...x, photos }));
+  return { ok: true };
 }
 
 export function setUserActive(id: string, active: boolean): { ok: boolean; error?: string } {
