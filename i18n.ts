@@ -76,9 +76,11 @@ export function urgLabel(key: string): string {
 
 export const STATUS_LABEL: Record<Status, { en: string; ar: string }> = {
   open: { en: 'Open', ar: 'مفتوح' },
-  accepted: { en: 'Accepted', ar: 'تم القبول' },
+  quoted: { en: 'Price quoted', ar: 'سعر مقترح' },
+  approved: { en: 'Price approved', ar: 'السعر متوافق عليه' },
   in_progress: { en: 'In progress', ar: 'جاري التنفيذ' },
   done: { en: 'Done', ar: 'تم' },
+  rated: { en: 'Rated', ar: 'تم التقييم' },
   cancelled: { en: 'Cancelled', ar: 'ملغي' },
 };
 
