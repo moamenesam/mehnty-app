@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node postbuild.mjs"
+    "build": "tsc --noEmit && vite build && node postbuild.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
