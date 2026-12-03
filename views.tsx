@@ -1197,7 +1197,7 @@ export function TechnicianPage({
     );
   }
 
-  const open = db.requests.filter((r) => r.status === 'open');
+  const open = db.requests.filter((r) => r.status === 'open' && S.requestMatchesTech(r, user.id));
   const mine = db.requests.filter((r) => r.technicianId === user.id);
   const active = mine.filter((r) => r.status === 'quoted' || r.status === 'approved' || r.status === 'in_progress');
   const done = mine.filter((r) => r.status === 'done' || r.status === 'rated');
@@ -1209,8 +1209,14 @@ export function TechnicianPage({
           <h1 className="h1">{t('Requests near you', 'طلبات قريبة منك')}</h1>
           <p className="muted">
             {user.area ? user.area + ' · ' : ''}
-            {t('Accept a job and move it to done.', 'اقبل الطلب ووصّله لحد ما يخلص.')}
+            {t('Quote a price and take the job.', 'حدد سعرك وخد الشغل.')}
           </p>
+          {S.techCats(user.id).length > 0 && (
+            <p className="muted">
+              {t('Showing only ', 'بتشوف بس ') +
+                S.techCats(user.id).map((c) => catLabel(c)).join(' · ')}
+            </p>
+          )}
         </div>
       </div>
 
@@ -1435,6 +1441,7 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
   const [name, setName] = useState(user.name);
   const [phone, setPhone] = useState(user.phone);
   const [area, setArea] = useState(user.area || '');
+  const [cats, setCats] = useState<string[]>(S.techCats(user.id));
   const [pmsg, setPmsg] = useState('');
   const [perr, setPerr] = useState('');
 
@@ -1465,7 +1472,7 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
     e.preventDefault();
     setPmsg('');
     setPerr('');
-    const res = S.updateProfile({ name, phone, area });
+    const res = S.updateProfile({ name, phone, area, cats });
     if (!res.ok) {
       setPerr(res.error || 'name');
       return;
@@ -1557,6 +1564,29 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
               <input id="acc-area" className="inp" value={area} onChange={(e) => setArea(e.target.value)} dir="auto" />
             </div>
           )}
+          {user.role === 'technician' && (
+            <div className="field">
+              <label className="lab">{t('Work categories', 'مجالات الشغل')}</label>
+              <p className="muted" style={{ marginBottom: 8 }}>
+                {t('Pick the work you do. Requests outside these do not reach you.', 'اختار شغلك. الطلبات اللي برا المجالات دي مش هتوصلك.')}
+              </p>
+              <div className="ratebox">
+                {CATEGORIES.filter((c) => c.key !== 'other').map((c) => {
+                  const on = cats.indexOf(c.key) >= 0;
+                  return (
+                    <button
+                      key={c.key}
+                      type="button"
+                      className={'pickchip' + (on ? ' on' : '')}
+                      onClick={() => setCats(on ? cats.filter((x) => x !== c.key) : [...cats, c.key])}
+                    >
+                      {catLabel(c.key)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="btnrow" style={{ marginTop: 16 }}>
             <button className="btn" type="submit">
               {t('Save changes', 'حفظ التعديلات')}
@@ -1611,4 +1641,4 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
       </p>
     </div>
   );
-                }
+}
