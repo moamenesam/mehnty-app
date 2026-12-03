@@ -949,3 +949,104 @@ textarea.inp {
     min-width: 0;
   }
 }
+
+/* ---------- photos + location ---------- */
+
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.thumb {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--b);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+  aspect-ratio: 1 / 1;
+  cursor: pointer;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.thumbx {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(20, 18, 43, 0.72);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.filebtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.filebtn input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+
+.filebtn.busy {
+  opacity: 0.7;
+}
+
+.mapmini {
+  width: 100%;
+  height: 200px;
+  border: 1px solid var(--b);
+  border-radius: 12px;
+  display: block;
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(20, 18, 43, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.lightbox img {
+  max-width: 100%;
+  max-height: 88vh;
+  border-radius: 12px;
+  display: block;
+}
+
+.lightclose {
+  position: fixed;
+  top: 16px;
+  inset-inline-end: 16px;
+  background: #fff;
+}
+
+@media (max-width: 760px) {
+  .mapmini {
+    height: 170px;
+  }
+}
