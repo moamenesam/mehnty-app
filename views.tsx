@@ -1361,9 +1361,11 @@ export function TechnicianPage({
 
       {!user.verified && (
         <div className="alert err" style={{ marginBottom: 14 }}>
+          <b>{t('Your documents were sent to the admin.', 'مستنداتك اتبعتت للإدارة.')}</b>
+          <br />
           {t(
-            'Your account is waiting for admin approval. You can see requests but cannot quote until an admin verifies you.',
-            'حسابك مستني موافقة الإدارة. تقدر تشوف الطلبات بس مش تقدر تحدد سعر لحد ما الإدارة توثّقك.'
+            'You can see requests now, but you cannot quote until an admin approves you.',
+            'تقدر تشوف الطلبات دلوقتي، بس مش هتقدر تحدد سعر لحد ما الإدارة توافق عليك.'
           )}
         </div>
       )}
@@ -1435,6 +1437,9 @@ export function AdminPage({
   if (sub[0] === 'r' && sub[1]) {
     const r = S.requestById(sub[1]);
     if (r) return <RequestView r={r} user={user} navigate={navigate} />;
+  }
+  if (sub[0] === 'user' && sub[1]) {
+    return <AdminUserPage id={sub[1]} navigate={navigate} />;
   }
   const tab = sub[0] === 'users' ? 'users' : 'requests';
 
@@ -1563,6 +1568,11 @@ export function AdminPage({
                 )}
               </span>
               <span className="acts">
+                {u.role === 'technician' && (
+                  <button className="linkbtn" onClick={() => navigate('/admin/user/' + u.id)}>
+                    {t('Documents', 'المستندات')}
+                  </button>
+                )}
                 {u.role === 'technician' && (
                   <button className="linkbtn" onClick={() => S.setVerified(u.id, !u.verified)}>
                     {u.verified ? t('Unverify', 'شيل التوثيق') : t('Approve', 'وافِق')}
@@ -1872,6 +1882,97 @@ export function NotificationsPage({ user, navigate }: { user: S.User; navigate: 
   );
 }
 
+export function AdminUserPage({ id, navigate }: { id: string; navigate: (p: string) => void }) {
+  useDB();
+  const lang = useLang();
+  const u = S.userById(id);
+  const [docs, setDocs] = useState<P.Photo[]>([]);
+  const [zoom, setZoom] = useState<P.Photo | null>(null);
+  const docKey = u && u.docs ? (u.docs.idCard || '') + ',' + (u.docs.criminal || '') : '';
+  useEffect(() => {
+    let alive = true;
+    const ids = docKey ? docKey.split(',').filter(Boolean) : [];
+    if (ids.length) P.getPhotos(ids).then((l) => alive && setDocs(l));
+    else setDocs([]);
+    return () => {
+      alive = false;
+    };
+  }, [id, docKey]);
+
+  if (!u) {
+    return (
+      <div className="wrap">
+        <p className="muted">{t('User not found.', 'المستخدم مش موجود.')}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="wrap">
+      <button className="iconbtn" onClick={() => navigate('/admin/users')}>
+        {t('Back', 'رجوع')}
+      </button>
+      <div className="pagehead" style={{ marginTop: 14 }}>
+        <div className="grow">
+          <h1 className="h1">{u.name}</h1>
+          <p className="muted">
+            {roleLabel(u.role)} · {u.phone}
+            {u.area ? ' · ' + u.area : ''}
+          </p>
+        </div>
+        {u.role === 'technician' && (
+          <span className={'pill ' + (u.verified ? 'done' : 'quoted')}>
+            {u.verified ? t('Verified', 'موثّق') : t('Pending', 'مستني')}
+          </span>
+        )}
+      </div>
+
+      {u.role === 'technician' && (
+        <div className="card pad">
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Signup documents', 'مستندات التسجيل')}
+          </h2>
+          <p className="muted">
+            {t('Check both before approving the account.', 'راجع الاتنين قبل ما توافق على الحساب.')}
+          </p>
+          {docs.length === 0 ? (
+            <p className="muted">{t('No documents uploaded.', 'مفيش مستندات مرفوعة.')}</p>
+          ) : (
+            <div className="thumbs">
+              {docs.map((p) => (
+                <button type="button" className="thumb" key={p.id} onClick={() => setZoom(p)}>
+                  <img src={p.dataUrl} alt="" />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="btnrow" style={{ marginTop: 14 }}>
+            <button className="btn" onClick={() => S.setVerified(u.id, !u.verified)}>
+              {u.verified ? t('Remove verification', 'شيل التوثيق') : t('Approve technician', 'وافق على الفني')}
+            </button>
+            <button className="btn ghost" onClick={() => S.setUserActive(u.id, !u.active)}>
+              {u.active ? t('Suspend account', 'إيقاف الحساب') : t('Restore account', 'تفعيل الحساب')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {zoom && (
+        <div className="lightbox" onClick={() => setZoom(null)}>
+          <img src={zoom.dataUrl} alt="" />
+          <button type="button" className="iconbtn lightclose" onClick={() => setZoom(null)}>
+            {t('Close', 'قفل')}
+          </button>
+        </div>
+      )}
+
+      <p className="muted" style={{ marginTop: 18 }}>
+        {t('Joined ', 'انضم ') + S.fmtDate(u.createdAt, lang)}
+      </p>
+    </div>
+  );
+}
+
 export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: string) => void }) {
   useDB();
   const lang = useLang();
@@ -1880,6 +1981,31 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
   const [phone, setPhone] = useState(user.phone);
   const [area, setArea] = useState(user.area || '');
   const [cats, setCats] = useState<string[]>(S.techCats(user.id));
+  const [docBusy, setDocBusy] = useState(false);
+
+  async function uploadDoc(which: 'idCard' | 'criminal', e: ChangeEvent<HTMLInputElement>) {
+    const f = (e.target.files || [])[0];
+    e.target.value = '';
+    if (!f) return;
+    setDocBusy(true);
+    try {
+      const c = await P.compressImage(f);
+      const pid = P.newPhotoId();
+      await P.savePhoto({
+        id: pid,
+        requestId: 'doc:' + user.id,
+        dataUrl: c.dataUrl,
+        w: c.w,
+        h: c.h,
+        bytes: c.bytes,
+        createdAt: new Date().toISOString(),
+      });
+      S.setUserDocs(user.id, which === 'idCard' ? { idCard: pid } : { criminal: pid });
+    } catch (er) {
+      /* storage blocked - nothing changes */
+    }
+    setDocBusy(false);
+  }
   const [pmsg, setPmsg] = useState('');
   const [perr, setPerr] = useState('');
 
@@ -2046,6 +2172,29 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
           )}
           {user.role === 'technician' && (
             <div className="field">
+              <label className="lab">{t('Your documents', 'مستنداتك')}</label>
+              <p className="muted" style={{ marginBottom: 8 }}>
+                {user.docs && user.docs.idCard && user.docs.criminal
+                  ? t('National ID and criminal record uploaded.', 'البطاقة والفيش مرفوعين.')
+                  : t(
+                      'Upload your national ID photo and your criminal record certificate so the admin can approve you.',
+                      'ارفع صورة البطاقة والفيش عشان الإدارة توافق عليك.'
+                    )}
+              </p>
+              <div className="btnrow" style={{ gap: 10, flexWrap: 'wrap' }}>
+                <label className={'btn ghost sm filebtn' + (docBusy ? ' busy' : '')}>
+                  {user.docs && user.docs.idCard ? t('Replace ID photo', 'غيّر صورة البطاقة') : t('Upload ID photo', 'ارفع صورة البطاقة')}
+                  <input type="file" accept="image/*" onChange={(e) => uploadDoc('idCard', e)} disabled={docBusy} />
+                </label>
+                <label className={'btn ghost sm filebtn' + (docBusy ? ' busy' : '')}>
+                  {user.docs && user.docs.criminal ? t('Replace certificate', 'غيّر الفيش') : t('Upload certificate', 'ارفع الفيش')}
+                  <input type="file" accept="image/*" onChange={(e) => uploadDoc('criminal', e)} disabled={docBusy} />
+                </label>
+              </div>
+            </div>
+          )}
+          {user.role === 'technician' && (
+            <div className="field">
               <label className="lab">{t('Work categories', 'مجالات الشغل')}</label>
               <p className="muted" style={{ marginBottom: 8 }}>
                 {t('Pick the work you do. Requests outside these do not reach you.', 'اختار شغلك. الطلبات اللي برا المجالات دي مش هتوصلك.')}
@@ -2121,4 +2270,4 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
       </p>
     </div>
   );
-            }
+                }
