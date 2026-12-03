@@ -1,5 +1,6 @@
-import { useState, useSyncExternalStore, FormEvent } from 'react';
+import { useState, useEffect, useSyncExternalStore, FormEvent, ChangeEvent } from 'react';
 import * as S from './store';
+import * as P from './photos';
 import {
   t,
   getLang,
@@ -154,6 +155,31 @@ export function CustomerPage({
   );
 }
 
+const MAX_PHOTOS = 4;
+
+type Geo = { lat: number; lng: number; acc?: number };
+
+function osmEmbed(g: { lat: number; lng: number }) {
+  const d = 0.004;
+  const bbox = [g.lng - d, g.lat - d, g.lng + d, g.lat + d].join(',');
+  return (
+    'https://www.openstreetmap.org/export/embed.html?bbox=' +
+    encodeURIComponent(bbox) +
+    '&layer=mapnik&marker=' +
+    g.lat +
+    ',' +
+    g.lng
+  );
+}
+
+function gmaps(g: { lat: number; lng: number }) {
+  return 'https://www.google.com/maps/search/?api=1&query=' + g.lat + ',' + g.lng;
+}
+
+function coordsText(g: { lat: number; lng: number; acc?: number }) {
+  return g.lat.toFixed(5) + ', ' + g.lng.toFixed(5) + (g.acc ? ' \u00b1' + Math.round(g.acc) + ' m' : '');
+}
+
 function NewRequest({ user, navigate }: { user: S.User; navigate: (p: string) => void }) {
   const [category, setCategory] = useState('');
   const [description, setDescription] = useState('');
@@ -161,14 +187,103 @@ function NewRequest({ user, navigate }: { user: S.User; navigate: (p: string) =>
   const [urgency, setUrgency] = useState('today');
   const [err, setErr] = useState('');
 
-  function submit(e: FormEvent) {
+  const [photos, setPhotos] = useState<{ id: string; dataUrl: string; w: number; h: number; bytes: number }[]>([]);
+  const [photoErr, setPhotoErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [geo, setGeo] = useState<Geo | null>(null);
+  const [geoErr, setGeoErr] = useState('');
+  const [geoBusy, setGeoBusy] = useState(false);
+
+  async function onPick(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    setPhotoErr('');
+    const room = MAX_PHOTOS - photos.length;
+    if (room <= 0) {
+      setPhotoErr(t('You can attach up to 4 photos.', '\u0623\u0642\u0635\u0649 \u0639\u062f\u062f 4 \u0635\u0648\u0631.'));
+      return;
+    }
+    const take = files.slice(0, room);
+    if (files.length > room) setPhotoErr(t('You can attach up to 4 photos.', '\u0623\u0642\u0635\u0649 \u0639\u062f\u062f 4 \u0635\u0648\u0631.'));
+    setBusy(true);
+    const added: { id: string; dataUrl: string; w: number; h: number; bytes: number }[] = [];
+    for (const f of take) {
+      try {
+        const c = await P.compressImage(f);
+        added.push({ id: P.newPhotoId(), dataUrl: c.dataUrl, w: c.w, h: c.h, bytes: c.bytes });
+      } catch (er) {
+        setPhotoErr(t('One of the photos could not be read.', '\u0635\u0648\u0631\u0629 \u0645\u0646\u0647\u0645 \u0645\u0642\u062f\u0631\u062a\u0634 \u062a\u062a\u0642\u0631\u0623.'));
+      }
+    }
+    setPhotos((prev) => [...prev, ...added]);
+    setBusy(false);
+  }
+
+  function useLocation() {
+    setGeoErr('');
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoErr(t('This browser has no location service.', '\u0627\u0644\u0645\u062a\u0635\u0641\u062d \u062f\u0647 \u0645\u0641\u064a\u0647\u0648\u0634 \u062e\u062f\u0645\u0629 \u0645\u0648\u0642\u0639.'));
+      return;
+    }
+    setGeoBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoBusy(false);
+        setGeo({
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+          acc: Math.round(pos.coords.accuracy),
+        });
+      },
+      (e) => {
+        setGeoBusy(false);
+        setGeoErr(
+          e && e.code === 1
+            ? t(
+                'Location permission was denied. You can still send the request with the address you typed.',
+                '\u0627\u0644\u0645\u0648\u0642\u0639 \u0645\u0631\u0641\u0648\u0636. \u062a\u0642\u062f\u0631 \u062a\u0628\u0639\u062a \u0627\u0644\u0637\u0644\u0628 \u0628\u0627\u0644\u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0644\u064a \u0643\u062a\u0628\u062a\u0647.'
+              )
+            : t(
+                'Could not get your location. You can still send the request with the address you typed.',
+                '\u0645\u0642\u062f\u0631\u062a\u0634 \u0623\u062c\u064a\u0628 \u0645\u0648\u0642\u0639\u0643. \u062a\u0642\u062f\u0631 \u062a\u0628\u0639\u062a \u0627\u0644\u0637\u0644\u0628 \u0628\u0627\u0644\u0639\u0646\u0648\u0627\u0646.'
+              )
+        );
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+    );
+  }
+
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    const res = S.createRequest({ category, description, address, urgency });
+    const res = S.createRequest({ category, description, address, urgency, geo: geo || undefined, photos: [] });
     if (!res.ok) {
       setErr(res.error || 'error');
       return;
     }
-    navigate('/customer/r/' + res.id);
+    const id = res.id as string;
+    if (photos.length) {
+      const ids: string[] = [];
+      for (const p of photos) {
+        try {
+          await P.savePhoto({
+            id: p.id,
+            requestId: id,
+            dataUrl: p.dataUrl,
+            w: p.w,
+            h: p.h,
+            bytes: p.bytes,
+            createdAt: new Date().toISOString(),
+          });
+          ids.push(p.id);
+        } catch (er) {
+          setPhotoErr(t('Some photos could not be saved on this device.', '\u0628\u0639\u0636 \u0627\u0644\u0635\u0648\u0631 \u0645\u0642\u062f\u0631\u062a\u0634 \u062a\u062a\u062d\u0641\u0638 \u0639\u0644\u0649 \u0627\u0644\u062c\u0647\u0627\u0632.'));
+        }
+      }
+      if (ids.length) S.setRequestPhotos(id, ids);
+    }
+    navigate('/customer/r/' + id);
   }
 
   const msg =
@@ -252,11 +367,83 @@ function NewRequest({ user, navigate }: { user: S.User; navigate: (p: string) =>
           </div>
         </div>
 
+        <div className="field">
+          <label className="lab">{t('Photos (optional)', 'صور (اختياري)')}</label>
+          {photoErr && <div className="alert err">{photoErr}</div>}
+          {photos.length > 0 && (
+            <div className="thumbs">
+              {photos.map((p) => (
+                <div className="thumb" key={p.id}>
+                  <img src={p.dataUrl} alt="" />
+                  <button
+                    type="button"
+                    className="thumbx"
+                    aria-label={t('Remove photo', 'شيل الصورة')}
+                    onClick={() => setPhotos((prev) => prev.filter((x) => x.id !== p.id))}
+                  >
+                    x
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {photos.length < MAX_PHOTOS && (
+            <label className={'btn ghost sm filebtn' + (busy ? ' busy' : '')}>
+              {busy ? t('Preparing photos...', 'بجهز الصور...') : t('Add photos', 'ضيف صور')}
+              <input type="file" accept="image/*" multiple onChange={onPick} disabled={busy} />
+            </label>
+          )}
+          <p className="muted" style={{ marginTop: 8 }}>
+            {t('Up to 4 photos, taken with the camera or picked from the gallery.', 'أقصى 4 صور، من الكاميرا أو من المعرض.')}
+          </p>
+        </div>
+
+        <div className="field">
+          <label className="lab">{t('Location (optional)', 'الموقع (اختياري)')}</label>
+          {geo ? (
+            <div>
+              <p className="muted" dir="ltr">
+                {coordsText(geo)}
+              </p>
+              <iframe className="mapmini" title="map" src={osmEmbed(geo)} loading="lazy" />
+              <div className="btnrow" style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => {
+                    setGeo(null);
+                    setGeoErr('');
+                  }}
+                >
+                  {t('Remove location', 'شيل الموقع')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <button type="button" className="btn ghost sm" onClick={useLocation} disabled={geoBusy}>
+                {geoBusy ? t('Getting your location...', 'بجيب موقعك...') : t('Use my location', 'استخدم موقعي')}
+              </button>
+              {geoErr && (
+                <p className="muted" style={{ marginTop: 8 }}>
+                  {geoErr}
+                </p>
+              )}
+              <p className="muted" style={{ marginTop: 8 }}>
+                {t(
+                  'Optional. The address you typed is enough if location is off.',
+                  'اختياري. العنوان اللي كتبته كفاية لو الموقع مقفول.'
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+
         <div className="btnrow" style={{ marginTop: 20 }}>
           <button className="btn ghost" type="button" onClick={() => navigate('/customer')}>
             {t('Cancel', 'إلغاء')}
           </button>
-          <button className="btn" type="submit">
+          <button className="btn" type="submit" disabled={busy}>
             {t('Send request', 'أرسل الطلب')}
           </button>
         </div>
@@ -283,6 +470,23 @@ export function RequestView({
   useDB();
   const lang = useLang();
   const [msg, setMsg] = useState('');
+  const [imgs, setImgs] = useState<P.Photo[]>([]);
+  const [zoom, setZoom] = useState<P.Photo | null>(null);
+  const photoKey = (r.photos || []).join(',');
+  useEffect(() => {
+    let alive = true;
+    const ids = r.photos || [];
+    if (ids.length) {
+      P.getPhotos(ids).then((list) => {
+        if (alive) setImgs(list);
+      });
+    } else {
+      setImgs([]);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [r.id, photoKey]);
   const tech = S.userById(r.technicianId);
   const customer = S.userById(r.customerId);
 
@@ -345,6 +549,52 @@ export function RequestView({
           </div>
         </dl>
       </div>
+
+      {imgs.length > 0 && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Photos', 'الصور')}
+          </h2>
+          <div className="thumbs">
+            {imgs.map((p) => (
+              <button type="button" className="thumb" key={p.id} onClick={() => setZoom(p)}>
+                <img src={p.dataUrl} alt="" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {r.geo && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Location', 'الموقع')}
+          </h2>
+          <p className="muted" dir="ltr">
+            {coordsText(r.geo)}
+          </p>
+          <iframe className="mapmini" title="map" src={osmEmbed(r.geo)} loading="lazy" />
+          <div className="btnrow" style={{ marginTop: 10 }}>
+            <a className="btn ghost sm" href={gmaps(r.geo)} target="_blank" rel="noopener noreferrer">
+              {t('Open in maps', 'افتح في الخرائط')}
+            </a>
+          </div>
+        </div>
+      )}
+
+      {zoom && (
+        <div className="lightbox" onClick={() => setZoom(null)}>
+          <img src={zoom.dataUrl} alt="" />
+          <button
+            type="button"
+            className="iconbtn lightclose"
+            onClick={() => setZoom(null)}
+            aria-label={t('Close', 'قفل')}
+          >
+            {t('Close', 'قفل')}
+          </button>
+        </div>
+      )}
 
       <div className="btnrow" style={{ marginTop: 14 }}>
         {isTech && r.status === 'open' && (
@@ -490,13 +740,13 @@ export function AdminPage({
 }) {
   const db = useDB();
   const lang = useLang();
+  const [filter, setFilter] = useState<S.Status | 'all'>('all');
+  const [msg, setMsg] = useState('');
   if (sub[0] === 'r' && sub[1]) {
     const r = S.requestById(sub[1]);
     if (r) return <RequestView r={r} user={user} navigate={navigate} />;
   }
   const tab = sub[0] === 'users' ? 'users' : 'requests';
-  const [filter, setFilter] = useState<S.Status | 'all'>('all');
-  const [msg, setMsg] = useState('');
 
   const reqs = filter === 'all' ? db.requests : db.requests.filter((r) => r.status === filter);
   const counts = {
