@@ -526,7 +526,12 @@ textarea.inp {
   color: var(--p-d);
 }
 
-.pill.accepted {
+.pill.quoted {
+  background: #fff1d6;
+  color: #8a5a00;
+}
+
+.pill.approved {
   background: #e6efff;
   color: #1f4fa8;
 }
@@ -539,6 +544,63 @@ textarea.inp {
 .pill.done {
   background: var(--ok-l);
   color: var(--ok);
+}
+
+.pill.rated {
+  background: #f1e9ff;
+  color: #4b1fae;
+}
+
+.stars {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.starbtn {
+  background: none;
+  border: 0;
+  padding: 6px 4px;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+  color: #c9c6d8;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.starbtn.on {
+  color: #f2b01e;
+}
+
+.ratingline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--w-d, #8a5a00);
+  background: #fff8e6;
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.pricebox {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pricebox .amount {
+  font-size: 28px;
+  font-weight: 800;
+  color: var(--n);
+}
+
+.ratebox {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .pill.cancelled {
