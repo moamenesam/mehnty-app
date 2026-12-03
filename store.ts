@@ -12,6 +12,9 @@ export interface User {
   area: string;
   active: boolean;
   cats?: string[];
+  verified?: boolean;
+  favs?: string[];
+  geo?: { lat: number; lng: number };
   createdAt: string;
 }
 
@@ -60,6 +63,8 @@ export interface Req {
   customerRating?: Rating;
   techRating?: Rating;
   msgs?: Msg[];
+  pay?: 'cash' | 'online';
+  paid?: boolean;
   geo?: { lat: number; lng: number; acc?: number };
 }
 
@@ -95,6 +100,7 @@ function emptyDB(): DB {
     pass: hash('admin1234'),
     area: '',
     active: true,
+    verified: true,
     createdAt: new Date().toISOString(),
   };
   return { v: 1, users: [admin], requests: [], session: null };
@@ -190,6 +196,7 @@ export function signUp(input: {
   const user: User = {
     id: uid(),
     role: input.role,
+    verified: input.role !== 'technician',
     name,
     phone,
     pass: hash(input.password),
@@ -223,6 +230,7 @@ export function createRequest(input: {
   address: string;
   urgency: string;
   photos?: string[];
+  pay?: 'cash' | 'online';
   geo?: { lat: number; lng: number; acc?: number };
 }): { ok: boolean; error?: string; id?: string } {
   const me = currentUser();
@@ -245,6 +253,8 @@ export function createRequest(input: {
     updatedAt: now,
     events: [{ status: 'open', at: now, by: me.name }],
     photos: input.photos || [],
+    pay: input.pay || 'cash',
+    paid: false,
     geo: input.geo,
   };
   commit({ ...db, requests: [req, ...db.requests] });
@@ -267,6 +277,7 @@ export function quoteRequest(id: string, price: number, note?: string): { ok: bo
   const r = requestById(id);
   if (!r) return { ok: false, error: 'missing' };
   if (r.status !== 'open') return { ok: false, error: 'taken' };
+  if (!me.verified) return { ok: false, error: 'unverified' };
   const amount = Math.round(Number(price));
   if (!isFinite(amount) || amount <= 0) return { ok: false, error: 'price' };
   if (amount > 100000) return { ok: false, error: 'price' };
@@ -502,6 +513,139 @@ export function sendMessage(id: string, text: string): { ok: boolean; error?: st
   return { ok: true };
 }
 
+/* Admin approves a technician; only verified technicians can quote on jobs. */
+export function setVerified(id: string, verified: boolean): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me || me.role !== 'admin') return { ok: false, error: 'auth' };
+  const users = db.users.map((u) => (u.id === id ? { ...u, verified } : u));
+  commit({ ...db, users });
+  return { ok: true };
+}
+
+export function isVerified(userId: string | null): boolean {
+  const u = userById(userId);
+  return !!u && (u.role !== 'technician' || !!u.verified);
+}
+
+/* Payment: cash on completion or online. Nothing is charged in the app. */
+export function setPayMethod(id: string, pay: 'cash' | 'online'): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  if (r.customerId !== me.id && me.role !== 'admin') return { ok: false, error: 'auth' };
+  if (r.status === 'cancelled') return { ok: false, error: 'closed' };
+  patch(id, (x) => ({ ...x, pay, updatedAt: new Date().toISOString() }));
+  return { ok: true };
+}
+
+/* Technician records that the money was collected (cash or an online transfer). */
+export function markPaid(id: string, paid: boolean): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const r = requestById(id);
+  if (!r) return { ok: false, error: 'missing' };
+  const isOwnerTech = me.role === 'technician' && r.technicianId === me.id;
+  if (!isOwnerTech && me.role !== 'admin') return { ok: false, error: 'auth' };
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    paid,
+    updatedAt: now,
+    events: [
+      ...x.events,
+      { status: x.status, at: now, by: me.name, kind: 'note', text: paid ? 'payment_collected' : 'payment_unset' },
+    ],
+  }));
+  return { ok: true };
+}
+
+/* Customer favourites: technicians they have worked with. */
+export function toggleFav(techId: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me || me.role !== 'customer') return { ok: false, error: 'auth' };
+  const u = userById(techId);
+  if (!u || u.role !== 'technician') return { ok: false, error: 'missing' };
+  const has = (me.favs || []).indexOf(techId) >= 0;
+  const favs = has ? (me.favs || []).filter((x) => x !== techId) : [...(me.favs || []), techId];
+  const users = db.users.map((x) => (x.id === me.id ? { ...x, favs } : x));
+  commit({ ...db, users });
+  return { ok: true };
+}
+
+export function isFav(techId: string): boolean {
+  const me = currentUser();
+  return !!me && (me.favs || []).indexOf(techId) >= 0;
+}
+
+/* ---------- technicians, distance and notifications ---------- */
+
+export function distanceKm(
+  a?: { lat: number; lng: number },
+  b?: { lat: number; lng: number }
+): number | null {
+  if (!a || !b) return null;
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const la1 = (a.lat * Math.PI) / 180;
+  const la2 = (b.lat * Math.PI) / 180;
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(la1) * Math.cos(la2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)) * 10) / 10;
+}
+
+export function completedJobs(userId: string): number {
+  return db.requests.filter(
+    (r) => r.technicianId === userId && (r.status === 'done' || r.status === 'rated')
+  ).length;
+}
+
+/* Work photos a technician has on finished jobs (before/after ids). */
+export function workPhotos(userId: string): string[] {
+  const ids: string[] = [];
+  for (const r of db.requests) {
+    if (r.technicianId !== userId) continue;
+    if (r.status !== 'done' && r.status !== 'rated') continue;
+    ids.push(...(r.beforePhotos || []), ...(r.afterPhotos || []));
+  }
+  return ids.slice(0, 12);
+}
+
+export function technicians(): User[] {
+  return db.users.filter((u) => u.role === 'technician' && u.active);
+}
+
+/* Things waiting on this user, newest first. Derived from the requests, never invented. */
+export function notifications(userId: string): { at: string; text: string; requestId: string; action: boolean }[] {
+  const me = userById(userId);
+  if (!me) return [];
+  const out: { at: string; text: string; requestId: string; action: boolean }[] = [];
+  for (const r of db.requests) {
+    const isMine = r.customerId === userId;
+    const isMyJob = r.technicianId === userId;
+    if (!isMine && !isMyJob) continue;
+    if (isMine) {
+      if (r.status === 'quoted')
+        out.push({ at: r.updatedAt, text: 'quote_waiting', requestId: r.id, action: true });
+      if (r.status === 'done' && !r.customerRating)
+        out.push({ at: r.updatedAt, text: 'rate_tech', requestId: r.id, action: true });
+      if (r.msgs && r.msgs.length && r.msgs[r.msgs.length - 1].by !== userId && r.status !== 'cancelled')
+        out.push({ at: r.msgs[r.msgs.length - 1].at, text: 'new_message', requestId: r.id, action: true });
+    }
+    if (isMyJob) {
+      if (r.status === 'approved')
+        out.push({ at: r.updatedAt, text: 'approved_start', requestId: r.id, action: true });
+      if ((r.status === 'done' || r.status === 'rated') && !r.techRating)
+        out.push({ at: r.updatedAt, text: 'rate_customer', requestId: r.id, action: true });
+      if (r.msgs && r.msgs.length && r.msgs[r.msgs.length - 1].by !== userId && r.status !== 'cancelled')
+        out.push({ at: r.msgs[r.msgs.length - 1].at, text: 'new_message', requestId: r.id, action: true });
+    }
+  }
+  return out.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 20);
+}
+
 export function setUserActive(id: string, active: boolean): { ok: boolean; error?: string } {
   const me = currentUser();
   if (!me || me.role !== 'admin') return { ok: false, error: 'auth' };
@@ -529,6 +673,7 @@ export function updateProfile(input: {
   phone: string;
   area?: string;
   cats?: string[];
+  geo?: { lat: number; lng: number };
 }): { ok: boolean; error?: string } {
   const me = currentUser();
   if (!me) return { ok: false, error: 'auth' };
@@ -539,7 +684,8 @@ export function updateProfile(input: {
   if (db.users.some((u) => u.id !== me.id && u.phone === phone)) return { ok: false, error: 'exists' };
   const area = (input.area === undefined ? me.area : input.area).trim();
   const cats = input.cats === undefined ? me.cats : input.cats.slice(0, 12);
-  const users = db.users.map((u) => (u.id === me.id ? { ...u, name, phone, area, cats } : u));
+  const geo = input.geo === undefined ? me.geo : input.geo;
+  const users = db.users.map((u) => (u.id === me.id ? { ...u, name, phone, area, cats, geo } : u));
   commit({ ...db, users });
   return { ok: true };
 }
