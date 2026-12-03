@@ -136,6 +136,10 @@ a {
 }
 
 .userchip {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: start;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -144,6 +148,13 @@ a {
   border-radius: 999px;
   background: #fff;
   max-width: 230px;
+}
+.userchip:hover {
+  border-color: var(--p);
+}
+.userchip.on {
+  border-color: var(--p);
+  background: var(--p-l);
 }
 
 .avatar {
