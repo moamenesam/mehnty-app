@@ -281,6 +281,33 @@ export function setUserActive(id: string, active: boolean): { ok: boolean; error
   return { ok: true };
 }
 
+/* ---------- account ---------- */
+
+export function updateProfile(input: { name: string; phone: string; area?: string }): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  const name = input.name.trim();
+  const phone = normalizePhone(input.phone);
+  if (name.length < 2) return { ok: false, error: 'name' };
+  if (!PHONE_RE.test(phone)) return { ok: false, error: 'phone' };
+  if (db.users.some((u) => u.id !== me.id && u.phone === phone)) return { ok: false, error: 'exists' };
+  const area = (input.area === undefined ? me.area : input.area).trim();
+  const users = db.users.map((u) => (u.id === me.id ? { ...u, name, phone, area } : u));
+  commit({ ...db, users });
+  return { ok: true };
+}
+
+export function changePassword(current: string, next: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me) return { ok: false, error: 'auth' };
+  if (me.pass !== hash(current)) return { ok: false, error: 'wrongpass' };
+  if (next.length < 6) return { ok: false, error: 'password' };
+  if (next === current) return { ok: false, error: 'samepass' };
+  const users = db.users.map((u) => (u.id === me.id ? { ...u, pass: hash(next) } : u));
+  commit({ ...db, users });
+  return { ok: true };
+}
+
 export function resetAll() {
   try {
     localStorage.removeItem(KEY);
