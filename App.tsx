@@ -1,5 +1,6 @@
-import { useEffect, useState, FormEvent } from 'react';
+import { useEffect, useState, FormEvent, ChangeEvent } from 'react';
 import * as S from './store';
+import * as P from './photos';
 import { t, getLang, setLang, initLang } from './i18n';
 import {
   useDB,
@@ -63,6 +64,14 @@ const ERR: Record<string, { en: string; ar: string }> = {
   phone: { en: 'Enter a valid Egyptian mobile number.', ar: 'اكتب رقم موبايل مصري صحيح.' },
   password: { en: 'Password needs at least 6 characters.', ar: 'كلمة السر لازم 6 حروف على الأقل.' },
   name: { en: 'Enter your name.', ar: 'اكتب اسمك.' },
+  docs: {
+    en: 'Upload a photo of your national ID and your criminal record certificate.',
+    ar: 'ارفع صورة البطاقة الوطنية وفيش جنائي.',
+  },
+  docsave: {
+    en: 'The documents could not be saved on this device. Try again from My account.',
+    ar: 'المستندات مقدرتش تتحفظ على الجهاز. جرب تاني من حسابي.',
+  },
 };
 
 function Auth() {
@@ -74,8 +83,27 @@ function Auth() {
   const [area, setArea] = useState('');
   const [pass, setPass] = useState('');
   const [err, setErr] = useState('');
+  const [idDoc, setIdDoc] = useState<{ dataUrl: string; w: number; h: number; bytes: number } | null>(null);
+  const [crimDoc, setCrimDoc] = useState<{ dataUrl: string; w: number; h: number; bytes: number } | null>(null);
+  const [docBusy, setDocBusy] = useState(false);
 
-  function submit(e: FormEvent) {
+  async function pickDoc(which: 'id' | 'crim', e: ChangeEvent<HTMLInputElement>) {
+    const f = (e.target.files || [])[0];
+    e.target.value = '';
+    if (!f) return;
+    setDocBusy(true);
+    try {
+      const c = await P.compressImage(f);
+      const doc = { dataUrl: c.dataUrl, w: c.w, h: c.h, bytes: c.bytes };
+      if (which === 'id') setIdDoc(doc);
+      else setCrimDoc(doc);
+    } catch (er) {
+      setErr('docs');
+    }
+    setDocBusy(false);
+  }
+
+  async function submit(e: FormEvent) {
     e.preventDefault();
     setErr('');
     if (mode === 'in') {
@@ -85,10 +113,47 @@ function Auth() {
         return;
       }
     } else {
+      if (role === 'technician' && (!idDoc || !crimDoc)) {
+        setErr('docs');
+        return;
+      }
       const res = S.signUp({ role, name, phone, password: pass, area });
       if (!res.ok) {
         setErr(res.error || 'name');
         return;
+      }
+      const created = S.currentUser();
+      if (created && role === 'technician' && idDoc && crimDoc) {
+        const ids: { idCard?: string; criminal?: string } = {};
+        try {
+          const now = new Date().toISOString();
+          const a = P.newPhotoId();
+          await P.savePhoto({
+            id: a,
+            requestId: 'doc:' + created.id,
+            dataUrl: idDoc.dataUrl,
+            w: idDoc.w,
+            h: idDoc.h,
+            bytes: idDoc.bytes,
+            createdAt: now,
+          });
+          ids.idCard = a;
+          const b = P.newPhotoId();
+          await P.savePhoto({
+            id: b,
+            requestId: 'doc:' + created.id,
+            dataUrl: crimDoc.dataUrl,
+            w: crimDoc.w,
+            h: crimDoc.h,
+            bytes: crimDoc.bytes,
+            createdAt: now,
+          });
+          ids.criminal = b;
+          S.setUserDocs(created.id, ids);
+        } catch (er) {
+          setErr('docsave');
+          return;
+        }
       }
     }
     const u = S.currentUser();
@@ -165,6 +230,45 @@ function Auth() {
               dir="ltr"
             />
           </div>
+
+          {mode === 'up' && role === 'technician' && (
+            <>
+              <div className="field">
+                <label className="lab">{t('National ID photo', 'صورة البطاقة')}</label>
+                <p className="muted" style={{ marginBottom: 8 }}>
+                  {t('Required. The admin sees it when reviewing your account.', 'مطلوبة. الإدارة بتشوفها وقت مراجعة حسابك.')}
+                </p>
+                {idDoc && (
+                  <div className="thumbs">
+                    <div className="thumb">
+                      <img src={idDoc.dataUrl} alt="" />
+                    </div>
+                  </div>
+                )}
+                <label className={'btn ghost sm filebtn' + (docBusy ? ' busy' : '')}>
+                  {idDoc ? t('Change photo', 'غيّر الصورة') : t('Upload ID photo', 'ارفع صورة البطاقة')}
+                  <input type="file" accept="image/*" onChange={(e) => pickDoc('id', e)} disabled={docBusy} />
+                </label>
+              </div>
+              <div className="field">
+                <label className="lab">{t('Criminal record certificate (فيش جنائي)', 'فيش جنائي')}</label>
+                <p className="muted" style={{ marginBottom: 8 }}>
+                  {t('Required. A photo of the certificate.', 'مطلوب. صورة الفيش.')}
+                </p>
+                {crimDoc && (
+                  <div className="thumbs">
+                    <div className="thumb">
+                      <img src={crimDoc.dataUrl} alt="" />
+                    </div>
+                  </div>
+                )}
+                <label className={'btn ghost sm filebtn' + (docBusy ? ' busy' : '')}>
+                  {crimDoc ? t('Change photo', 'غيّر الصورة') : t('Upload certificate', 'ارفع الفيش')}
+                  <input type="file" accept="image/*" onChange={(e) => pickDoc('crim', e)} disabled={docBusy} />
+                </label>
+              </div>
+            </>
+          )}
 
           {mode === 'up' && role === 'technician' && (
             <div className="field">
