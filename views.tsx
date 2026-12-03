@@ -234,6 +234,7 @@ function NewRequest({ user, navigate }: { user: S.User; navigate: (p: string) =>
   const [description, setDescription] = useState('');
   const [address, setAddress] = useState(user.area || '');
   const [urgency, setUrgency] = useState('today');
+  const [pay, setPay] = useState<'cash' | 'online'>('cash');
   const [err, setErr] = useState('');
 
   const [photos, setPhotos] = useState<{ id: string; dataUrl: string; w: number; h: number; bytes: number }[]>([]);
@@ -306,7 +307,7 @@ function NewRequest({ user, navigate }: { user: S.User; navigate: (p: string) =>
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const res = S.createRequest({ category, description, address, urgency, geo: geo || undefined, photos: [] });
+    const res = S.createRequest({ category, description, address, urgency, pay, geo: geo || undefined, photos: [] });
     if (!res.ok) {
       setErr(res.error || 'error');
       return;
@@ -414,6 +415,34 @@ function NewRequest({ user, navigate }: { user: S.User; navigate: (p: string) =>
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="field">
+          <label className="lab">{t('How will you pay?', 'هتدفع إزاي؟')}</label>
+          <div className="chips">
+            <button
+              type="button"
+              className={'chip' + (pay === 'cash' ? ' on' : '')}
+              onClick={() => setPay('cash')}
+            >
+              {t('Cash on completion', 'كاش بعد ما يخلص')}
+            </button>
+            <button
+              type="button"
+              className={'chip' + (pay === 'online' ? ' on' : '')}
+              onClick={() => setPay('online')}
+            >
+              {t('Online', 'أونلاين')}
+            </button>
+          </div>
+          {pay === 'online' && (
+            <p className="muted" style={{ marginTop: 8 }}>
+              {t(
+                'Online payment is not connected in this build. The technician marks the money received when you pay.',
+                'الدفع الأونلاين مش متوصل في النسخة دي. الفني بيأكد الاستلام بعد ما تدفع.'
+              )}
+            </p>
+          )}
         </div>
 
         <div className="field">
@@ -865,7 +894,21 @@ export function RequestView({
         </div>
       )}
 
-      {isTech && r.status === 'open' && (
+      {isTech && r.status === 'open' && !user.verified && (
+        <div className="card pad" style={{ marginTop: 14 }}>
+          <h2 className="h2" style={{ marginTop: 0 }}>
+            {t('Waiting for admin approval', 'مستني موافقة الإدارة')}
+          </h2>
+          <p className="muted">
+            {t(
+              'An admin has to verify your account before you can quote on jobs.',
+              'الإدارة لازم توثّق حسابك قبل ما تقدر تحدد سعر على طلب.'
+            )}
+          </p>
+        </div>
+      )}
+
+      {isTech && r.status === 'open' && user.verified && (
         <div className="card pad" style={{ marginTop: 14 }}>
           <h2 className="h2" style={{ marginTop: 0 }}>
             {t('Your price for this job', 'سعرك للشغل ده')}
@@ -908,6 +951,36 @@ export function RequestView({
               {t('Send price', 'ابعت السعر')}
             </button>
           </div>
+        </div>
+      )}
+
+      <div className="card pad" style={{ marginTop: 14 }}>
+        <h2 className="h2" style={{ marginTop: 0 }}>
+          {t('Payment', 'الدفع')}
+        </h2>
+        <p className="muted">
+          {r.pay === 'online' ? t('Online payment', 'دفع أونلاين') : t('Cash on completion', 'كاش بعد ما يخلص')}
+        </p>
+        <p>
+          <b>{r.paid ? t('Payment received', 'الفلوس اتقبضت') : t('Not paid yet', 'لسه متدفعش')}</b>
+        </p>
+        {mineTech && (r.status === 'done' || r.status === 'rated') && !r.paid && (
+          <div className="btnrow" style={{ marginTop: 10 }}>
+            <button className="btn sm" onClick={() => S.markPaid(r.id, true)}>
+              {t('Mark payment received', 'أكد استلام الفلوس')}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {isOwner && tech && (
+        <div className="btnrow" style={{ marginTop: 12 }}>
+          <button className="btn ghost sm" onClick={() => S.toggleFav(tech.id)}>
+            {S.isFav(tech.id) ? t('Remove from favourites', 'شيله من المفضلة') : t('Add to favourites', 'ضيفه للمفضلة')}
+          </button>
+          <button className="btn ghost sm" onClick={() => navigate('/tech/' + tech.id)}>
+            {t('View technician profile', 'شوف حساب الفني')}
+          </button>
         </div>
       )}
 
@@ -1258,6 +1331,15 @@ export function TechnicianPage({
         </div>
       </div>
 
+      {!user.verified && (
+        <div className="alert err" style={{ marginBottom: 14 }}>
+          {t(
+            'Your account is waiting for admin approval. You can see requests but cannot quote until an admin verifies you.',
+            'حسابك مستني موافقة الإدارة. تقدر تشوف الطلبات بس مش تقدر تحدد سعر لحد ما الإدارة توثّقك.'
+          )}
+        </div>
+      )}
+
       <div className="section">
         <h2 className="h2">{t('Open requests', 'طلبات مفتوحة')}</h2>
         {open.length === 0 ? (
@@ -1446,8 +1528,18 @@ export function AdminPage({
                 <span className={'pill ' + (u.active ? 'done' : 'cancelled')}>
                   {u.active ? t('Active', 'نشط') : t('Suspended', 'موقوف')}
                 </span>
+                {u.role === 'technician' && (
+                  <span className={'pill ' + (u.verified ? 'approved' : 'quoted')} style={{ marginInlineStart: 6 }}>
+                    {u.verified ? t('Verified', 'موثّق') : t('Pending', 'مستني')}
+                  </span>
+                )}
               </span>
               <span className="acts">
+                {u.role === 'technician' && (
+                  <button className="linkbtn" onClick={() => S.setVerified(u.id, !u.verified)}>
+                    {u.verified ? t('Unverify', 'شيل التوثيق') : t('Approve', 'وافِق')}
+                  </button>
+                )}
                 {u.role !== 'admin' && (
                   <button
                     className={'linkbtn' + (u.active ? ' danger' : '')}
@@ -1604,6 +1696,48 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
           )}
           {user.role === 'technician' && (
             <div className="field">
+              <label className="lab">{t('Account state', 'حالة الحساب')}</label>
+              <p>
+                <span className={'pill ' + (user.verified ? 'done' : 'quoted')}>
+                  {user.verified ? t('Verified by admin', 'موثّق من الإدارة') : t('Waiting for admin approval', 'مستني موافقة الإدارة')}
+                </span>
+              </p>
+            </div>
+          )}
+          {user.role === 'technician' && (
+            <div className="field">
+              <label className="lab">{t('Work location', 'موقع الشغل')}</label>
+              <p className="muted" style={{ marginBottom: 8 }}>
+                {user.geo
+                  ? t('Saved. Customers can see how far you are.', 'محفوظ. العملاء بيشوفوا بعدك عنهم.')
+                  : t('Optional. Set it so nearby customers find you.', 'اختياري. حدده عشان العملاء القريبين يلاقوك.')}
+              </p>
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => {
+                  if (!navigator.geolocation) return;
+                  navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                      S.updateProfile({
+                        name: user.name,
+                        phone: user.phone,
+                        area,
+                        cats,
+                        geo: { lat: pos.coords.latitude, lng: pos.coords.longitude },
+                      });
+                    },
+                    () => {},
+                    { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+                  );
+                }}
+              >
+                {user.geo ? t('Update my location', 'حدّث موقعي') : t('Use my location', 'استخدم موقعي')}
+              </button>
+            </div>
+          )}
+          {user.role === 'technician' && (
+            <div className="field">
               <label className="lab">{t('Work categories', 'مجالات الشغل')}</label>
               <p className="muted" style={{ marginBottom: 8 }}>
                 {t('Pick the work you do. Requests outside these do not reach you.', 'اختار شغلك. الطلبات اللي برا المجالات دي مش هتوصلك.')}
@@ -1679,4 +1813,4 @@ export function AccountPage({ user, navigate }: { user: S.User; navigate: (p: st
       </p>
     </div>
   );
-    }
+                        }
