@@ -708,6 +708,51 @@ export function setUserActive(id: string, active: boolean): { ok: boolean; error
   return { ok: true };
 }
 
+/* ---------- admin: create and remove accounts ---------- */
+
+export function adminAddAdmin(input: {
+  name: string;
+  phone: string;
+  password: string;
+}): { ok: boolean; error?: string; phone?: string } {
+  const me = currentUser();
+  if (!me || me.role !== 'admin') return { ok: false, error: 'auth' };
+  const name = input.name.trim();
+  const phone = normalizePhone(input.phone);
+  if (name.length < 2) return { ok: false, error: 'name' };
+  if (!PHONE_RE.test(phone)) return { ok: false, error: 'phone' };
+  if (input.password.length < 6) return { ok: false, error: 'password' };
+  if (db.users.some((u) => u.phone === phone)) return { ok: false, error: 'exists' };
+  const user: User = {
+    id: uid(),
+    role: 'admin',
+    verified: true,
+    name,
+    phone,
+    pass: hash(input.password),
+    area: '',
+    active: true,
+    createdAt: new Date().toISOString(),
+  };
+  commit({ ...db, users: [...db.users, user] });
+  return { ok: true, phone };
+}
+
+export function adminDeleteUser(id: string): { ok: boolean; error?: string } {
+  const me = currentUser();
+  if (!me || me.role !== 'admin') return { ok: false, error: 'auth' };
+  if (id === me.id) return { ok: false, error: 'auth' };
+  const target = db.users.find((u) => u.id === id);
+  if (!target) return { ok: false, error: 'nouser' };
+  if (target.role === 'admin') return { ok: false, error: 'auth' };
+  commit({
+    ...db,
+    users: db.users.filter((u) => u.id !== id),
+    requests: db.requests.filter((r) => r.customerId !== id && r.technicianId !== id),
+  });
+  return { ok: true };
+}
+
 /* ---------- account ---------- */
 
 /* Categories a technician works in. No categories means he sees every open request. */
