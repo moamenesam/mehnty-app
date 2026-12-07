@@ -13,6 +13,7 @@ import {
   SettingsPage,
   TechProfilePage,
   NotificationsPage,
+  SupportPage,
 } from './views';
 
 const BASE = ((import.meta as any).env?.BASE_URL || '/').replace(/\/$/, '');
@@ -377,7 +378,7 @@ export default function App() {
   const home = '/' + user.role;
   let section = sub[0] || user.role;
 
-  const openSections = ['account', 'settings', 'tech', 'notifications', user.role];
+  const openSections = ['account', 'settings', 'support', 'tech', 'notifications', user.role];
   if (openSections.indexOf(section) < 0) {
     section = user.role;
     sub.length = 0;
@@ -394,6 +395,8 @@ export default function App() {
     view = <AccountPage user={user} navigate={navigate} />;
   } else if (section === 'settings') {
     view = <SettingsPage user={user} navigate={navigate} />;
+  } else if (section === 'support') {
+    view = <SupportPage user={user} navigate={navigate} />;
   } else if (section === 'customer' && user.role === 'customer') {
     view = <CustomerPage user={user} sub={sub.slice(1)} navigate={navigate} />;
   } else if (section === 'technician' && user.role === 'technician') {

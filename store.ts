@@ -284,6 +284,33 @@ function patch(id: string, fn: (r: Req) => Req): boolean {
   return true;
 }
 
+/* The customer can change what they asked for while the request is still open,
+   i.e. before any technician has quoted on it. */
+export function editRequest(
+  id: string,
+  input: { category: string; description: string; address: string; urgency: string }
+): { ok: boolean; error?: string } {
+  const me = currentUser();
+  const r = requestById(id);
+  if (!me || !r) return { ok: false, error: 'auth' };
+  if (me.role !== 'customer' || r.customerId !== me.id) return { ok: false, error: 'auth' };
+  if (r.status !== 'open') return { ok: false, error: 'state' };
+  if (!input.category) return { ok: false, error: 'category' };
+  if (input.description.trim().length < 5) return { ok: false, error: 'description' };
+  if (input.address.trim().length < 3) return { ok: false, error: 'address' };
+  const now = new Date().toISOString();
+  patch(id, (x) => ({
+    ...x,
+    category: input.category,
+    description: input.description.trim(),
+    address: input.address.trim(),
+    urgency: input.urgency,
+    updatedAt: now,
+    events: [...x.events, { status: 'open' as Status, at: now, by: me.name, kind: 'note' as const, text: 'edited' }],
+  }));
+  return { ok: true };
+}
+
 /* Technician takes the job by quoting a price. */
 export function quoteRequest(id: string, price: number, note?: string): { ok: boolean; error?: string } {
   const me = currentUser();
@@ -433,7 +460,13 @@ export function cancelRequest(id: string, reason?: string): { ok: boolean; error
   if (!me) return { ok: false, error: 'auth' };
   const r = requestById(id);
   if (!r) return { ok: false, error: 'missing' };
-  const allowed = me.role === 'admin' || r.customerId === me.id;
+  /* A technician can drop a job they already priced and the customer accepted,
+     up to the point the work is marked done. */
+  const isAssignedTech =
+    me.role === 'technician' &&
+    r.technicianId === me.id &&
+    (r.status === 'approved' || r.status === 'in_progress');
+  const allowed = me.role === 'admin' || r.customerId === me.id || isAssignedTech;
   if (!allowed) return { ok: false, error: 'auth' };
   if (r.status === 'done' || r.status === 'rated' || r.status === 'cancelled') return { ok: false, error: 'closed' };
   const why = (reason || '').trim().slice(0, 300);
@@ -444,7 +477,14 @@ export function cancelRequest(id: string, reason?: string): { ok: boolean; error
     updatedAt: now,
     events: [
       ...x.events,
-      { status: 'cancelled', at: now, by: me.name, kind: 'note', text: 'cancelled', note: why || undefined },
+      {
+        status: 'cancelled',
+        at: now,
+        by: me.name,
+        kind: 'note',
+        text: isAssignedTech ? 'tech_cancelled' : 'cancelled',
+        note: why || undefined,
+      },
     ],
   }));
   return { ok: true };
